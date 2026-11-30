@@ -122,21 +122,34 @@ export default async function handler(req, res) {
 
     let { resp: r, json: j } = await postOcorrencia(body);
 
-    // Se falhar com "Erro nos dados enviados", tenta sem foto (diagnóstico)
-    if (!r.ok && (j.error || j.message || '').includes('dados')) {
-      const bodySemFoto = JSON.parse(JSON.stringify(body));
-      delete bodySemFoto.documentos[0].anexos;
-      const { resp: r2, json: j2 } = await postOcorrencia(bodySemFoto);
-      if (r2.ok) {
-        return res.status(r2.status).json({ ...j2, _aviso: 'Registrado sem foto (formato não suportado nesta base).' });
-      }
-      j = { ...j2, _tentativa_sem_foto: j2.error || j2.message };
-      r = r2;
+    const erroStr = (j.error || j.message || '').toLowerCase();
+    // Retry 1: sem foto
+    if (!r.ok && erroStr.includes('dados')) {
+      const b2 = JSON.parse(JSON.stringify(body));
+      delete b2.documentos[0].anexos;
+      const { resp: r2, json: j2 } = await postOcorrencia(b2);
+      if (r2.ok) return res.status(r2.status).json({ ...j2, _aviso: 'Registrado sem foto.' });
+      // Retry 2: sem recebedor
+      const b3 = JSON.parse(JSON.stringify(b2));
+      delete b3.documentos[0].eventos[0].recebedor;
+      const { resp: r3, json: j3 } = await postOcorrencia(b3);
+      if (r3.ok) return res.status(r3.status).json({ ...j3, _aviso: 'Registrado sem dados do recebedor.' });
+      // Retry 3: campo "codigo" em vez de "minuta"
+      const b4 = JSON.parse(JSON.stringify(b3));
+      b4.documentos[0].codigo = b4.documentos[0].minuta;
+      delete b4.documentos[0].minuta;
+      const { resp: r4, json: j4 } = await postOcorrencia(b4);
+      if (r4.ok) return res.status(r4.status).json({ ...j4, _aviso: 'Registrado com campo codigo.' });
+      j = j4; r = r4;
     }
 
     if (!r.ok) {
       const sentBody = JSON.stringify(body).replace(/"dados":"[^"]{20}[^"]*"/g, '"dados":"[BASE64...]"');
-      return res.status(r.status).json({ ...j, _debug_sent: sentBody.substring(0, 400) });
+      // Show minutaDoc keys so we know available fields for cnpj extraction
+      const minutaKeys = minutaDoc ? Object.keys(minutaDoc).filter(k => k !== 'dados') : [];
+      const minutaFlat = {};
+      minutaKeys.forEach(k => { if (typeof minutaDoc[k] !== 'object') minutaFlat[k] = minutaDoc[k]; });
+      return res.status(r.status).json({ ...j, _debug_sent: sentBody.substring(0, 400), _minuta_fields: minutaFlat });
     }
     return res.status(r.status).json(j);
   } catch (e) {
