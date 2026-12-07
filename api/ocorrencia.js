@@ -122,25 +122,22 @@ export default async function handler(req, res) {
 
     let { resp: r, json: j } = await postOcorrencia(body);
 
+    const sleep = ms => new Promise(res => setTimeout(res, ms));
     const erroStr = (j.error || j.message || '').toLowerCase();
-    // Retry 1: sem foto
-    if (!r.ok && erroStr.includes('dados')) {
-      const b2 = JSON.parse(JSON.stringify(body));
-      delete b2.documentos[0].anexos;
-      const { resp: r2, json: j2 } = await postOcorrencia(b2);
-      if (r2.ok) return res.status(r2.status).json({ ...j2, _aviso: 'Registrado sem foto.' });
-      // Retry 2: sem recebedor
-      const b3 = JSON.parse(JSON.stringify(b2));
-      delete b3.documentos[0].eventos[0].recebedor;
-      const { resp: r3, json: j3 } = await postOcorrencia(b3);
-      if (r3.ok) return res.status(r3.status).json({ ...j3, _aviso: 'Registrado sem dados do recebedor.' });
-      // Retry 3: campo "codigo" em vez de "minuta"
-      const b4 = JSON.parse(JSON.stringify(b3));
-      b4.documentos[0].codigo = b4.documentos[0].minuta;
-      delete b4.documentos[0].minuta;
-      const { resp: r4, json: j4 } = await postOcorrencia(b4);
-      if (r4.ok) return res.status(r4.status).json({ ...j4, _aviso: 'Registrado com campo codigo.' });
-      j = j4; r = r4;
+    if (!r.ok && (erroStr.includes('dados') || erroStr.includes('enviados'))) {
+      // Retry 1 (500ms delay): sem foto, sem recebedor - body mínimo com tipo MINUTA
+      await sleep(500);
+      const bMin = { documentos: [{ tipo: 'MINUTA', minuta: parseInt(minuta), eventos: [{ codigo: parseInt(codigo), data: data_evento || agora() }] }] };
+      if (cnpjFinal) bMin.documentos[0].cliente = cnpjFinal;
+      const { resp: r2, json: j2 } = await postOcorrencia(bMin);
+      if (r2.ok) return res.status(r2.status).json({ ...j2, _aviso: 'Registrado (body mínimo MINUTA).' });
+      // Retry 2 (500ms delay): tipo CTE
+      await sleep(500);
+      const bCte = { documentos: [{ tipo: 'CTE', minuta: parseInt(minuta), eventos: [{ codigo: parseInt(codigo), data: data_evento || agora() }] }] };
+      if (cnpjFinal) bCte.documentos[0].cliente = cnpjFinal;
+      const { resp: r3, json: j3 } = await postOcorrencia(bCte);
+      if (r3.ok) return res.status(r3.status).json({ ...j3, _aviso: 'Registrado (tipo CTE).' });
+      j = j3; r = r3;
     }
 
     if (!r.ok) {
