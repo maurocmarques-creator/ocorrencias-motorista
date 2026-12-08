@@ -33,6 +33,21 @@ function agora() {
   return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
+async function safePost(url, body, token) {
+  const resp = await fetch(url, {
+    method:  'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body:    JSON.stringify(body)
+  });
+  const text = await resp.text();
+  let json;
+  try { json = JSON.parse(text); }
+  catch { json = { error: `HTTP ${resp.status}: resposta não-JSON do servidor` }; }
+  return { resp, json };
+}
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
@@ -54,8 +69,9 @@ export default async function handler(req, res) {
 
   try {
     const token = await login(b);
+    const apiUrl = `${b.url}/tracking/ocorrencias`;
 
-    // Valida se a minuta existe nesta base
+    // Valida minuta
     const chk = await fetch(`${b.url}/tracking/ocorrencias/minuta?codigo=${minuta}`, {
       headers: { Authorization: `Bearer ${token}` }
     });
@@ -66,96 +82,59 @@ export default async function handler(req, res) {
     if (!exists || chk.status === 404) {
       return res.status(404).json({ error: 'Minuta não pertence a esta base.' });
     }
-    // Extrai cnpj_destinatario do documento principal da minuta (fallback para minutas sem histórico)
-    const minutaDoc = Array.isArray(minutaData) ? minutaData[0] : minutaData;
-    const cnpjMinuta = minutaDoc?.cnpj_destinatario
-      || (Array.isArray(minutaDoc?.dados) && minutaDoc.dados.find(d => d.cnpj_destinatario)?.cnpj_destinatario)
-      || null;
 
-    // Monta o evento
-    const evento = {
-      codigo: parseInt(codigo),
-      data:   data_evento || agora()
-    };
-
-    // Obs livre
-    if (obs) evento.obs = obs;
-
-    // Dados do recebedor (entrega realizada) — campos dedicados da API
+    // Monta evento base
+    const eventoBase = { codigo: parseInt(codigo), data: data_evento || agora() };
+    if (obs) eventoBase.obs = obs;
     if (nome_recebedor || doc_recebedor) {
-      evento.recebedor = { nome: nome_recebedor || '' };
-      if (doc_recebedor) evento.recebedor.documento = doc_recebedor;  // só envia se preenchido
-      if (grau_parentesco) evento.recebedor.grau = grau_parentesco;
+      eventoBase.recebedor = { nome: nome_recebedor || '' };
+      if (doc_recebedor)  eventoBase.recebedor.documento = doc_recebedor;
+      if (grau_parentesco) eventoBase.recebedor.grau = grau_parentesco;
     }
 
-    // Monta o documento
+    // Monta documento completo (com foto)
     const documento = {
-      tipo:   'MINUTA',
-      minuta: parseInt(minuta),
-      eventos: [evento]
+      tipo:    'MINUTA',
+      minuta:  parseInt(minuta),
+      eventos: [eventoBase]
     };
-
-    // CNPJ do destinatário — usa o do frontend ou extrai direto da minuta
-    const cnpjFinal = cnpj || cnpjMinuta || null;
-    if (cnpjFinal) documento.cliente = cnpjFinal;
-
-    // Anexa foto se for ocorrência 1 (entrega realizada)
+    if (cnpj) documento.cliente = cnpj;
     if (foto_base64 && foto_nome) {
-      documento.anexos = [{
-        arquivo: {
-          nome:  foto_nome,
-          dados: foto_base64
-        }
-      }];
+      documento.anexos = [{ arquivo: { nome: foto_nome, dados: foto_base64 } }];
     }
 
-    const body = { documentos: [documento] };
+    // Tentativa 1 — body completo
+    const body1 = { documentos: [documento] };
+    let { resp: r, json: j } = await safePost(apiUrl, body1, token);
+    if (r.ok) return res.status(r.status).json(j);
 
-    const postOcorrencia = async (bodyToSend) => {
-      const resp = await fetch(`${b.url}/tracking/ocorrencias`, {
-        method:  'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify(bodyToSend)
-      });
-      return { resp, json: await resp.json() };
-    };
-
-    let { resp: r, json: j } = await postOcorrencia(body);
-
-    const sleep = ms => new Promise(res => setTimeout(res, ms));
     const erroStr = (j.error || j.message || '').toLowerCase();
-    if (!r.ok && (erroStr.includes('dados') || erroStr.includes('enviados'))) {
+    const isDataErr = erroStr.includes('dados') || erroStr.includes('enviados');
+
+    if (isDataErr) {
       const ev = { codigo: parseInt(codigo), data: data_evento || agora() };
-      // Retry 1: "ocorrencias" em vez de "eventos"
-      await sleep(500);
-      const bOco = { documentos: [{ tipo: 'MINUTA', minuta: parseInt(minuta), ocorrencias: [ev] }] };
-      if (cnpjFinal) bOco.documentos[0].cliente = cnpjFinal;
-      const { resp: r2, json: j2 } = await postOcorrencia(bOco);
-      if (r2.ok) return res.status(r2.status).json({ ...j2, _aviso: 'OK: ocorrencias field.' });
-      // Retry 2: "eventos" (original) mas com recebedor simplificado
-      await sleep(500);
-      const bEvt = { documentos: [{ tipo: 'MINUTA', minuta: parseInt(minuta), eventos: [ev] }] };
-      if (cnpjFinal) bEvt.documentos[0].cliente = cnpjFinal;
-      const { resp: r3, json: j3 } = await postOcorrencia(bEvt);
-      if (r3.ok) return res.status(r3.status).json({ ...j3, _aviso: 'OK: eventos field minimal.' });
-      // Retry 3: body completamente flat (sem wrapper documentos)
-      await sleep(500);
-      const bFlat = { tipo: 'MINUTA', minuta: parseInt(minuta), codigo_ocorrencia: parseInt(codigo), data_ocorrencia: data_evento || agora() };
-      if (cnpjFinal) bFlat.cliente = cnpjFinal;
-      const { resp: r4, json: j4 } = await postOcorrencia(bFlat);
-      if (r4.ok) return res.status(r4.status).json({ ...j4, _aviso: 'OK: flat body.' });
-      j = j4; r = r4;
+
+      // Tentativa 2 — sem foto, sem recebedor, campo "ocorrencias"
+      await sleep(200);
+      const b2 = { documentos: [{ tipo: 'MINUTA', minuta: parseInt(minuta), ocorrencias: [ev] }] };
+      if (cnpj) b2.documentos[0].cliente = cnpj;
+      const { resp: r2, json: j2 } = await safePost(apiUrl, b2, token);
+      if (r2.ok) return res.status(r2.status).json({ ...j2, _aviso: 'OK: campo ocorrencias.' });
+
+      // Tentativa 3 — campo "eventos" mínimo
+      await sleep(200);
+      const b3 = { documentos: [{ tipo: 'MINUTA', minuta: parseInt(minuta), eventos: [ev] }] };
+      if (cnpj) b3.documentos[0].cliente = cnpj;
+      const { resp: r3, json: j3 } = await safePost(apiUrl, b3, token);
+      if (r3.ok) return res.status(r3.status).json({ ...j3, _aviso: 'OK: eventos minimo.' });
+
+      j = j3; r = r3;
     }
 
-    if (!r.ok) {
-      const sentBody = JSON.stringify(body).replace(/"dados":"[^"]{20}[^"]*"/g, '"dados":"[BASE64...]"');
-      // Show minutaDoc keys so we know available fields for cnpj extraction
-      const minutaKeys = minutaDoc ? Object.keys(minutaDoc).filter(k => k !== 'dados') : [];
-      const minutaFlat = {};
-      minutaKeys.forEach(k => { if (typeof minutaDoc[k] !== 'object') minutaFlat[k] = minutaDoc[k]; });
-      return res.status(r.status).json({ ...j, _debug_sent: sentBody.substring(0, 400), _minuta_fields: minutaFlat });
-    }
-    return res.status(r.status).json(j);
+    // Retorna erro com debug
+    const sentBody = JSON.stringify(body1).replace(/"dados":"[^"]{20,}"/g, '"dados":"[BASE64...]"');
+    return res.status(r.status).json({ ...j, _debug_sent: sentBody.substring(0, 400) });
+
   } catch (e) {
     return res.status(500).json({ error: e.message });
   }
