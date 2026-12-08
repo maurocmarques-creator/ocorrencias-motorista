@@ -784,8 +784,10 @@
         })
       });
 
-      const j = await r.json();
-      console.log('[OCO API]', r.status, JSON.stringify(j));
+      const txt = await r.text();
+      let j;
+      try { j = JSON.parse(txt); } catch { throw new Error('Servidor indisponível (tente novamente).'); }
+      console.log('[OCO API]', r.status, j);
       if (!r.ok) {
         const det = j.errors ? JSON.stringify(j.errors) : (j.detail || j.error || j.message || JSON.stringify(j).substring(0,150));
         const dbg = j._debug_sent ? ' | ENVIADO: ' + j._debug_sent.substring(0,150) : '';
