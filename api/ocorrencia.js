@@ -125,19 +125,26 @@ export default async function handler(req, res) {
     const sleep = ms => new Promise(res => setTimeout(res, ms));
     const erroStr = (j.error || j.message || '').toLowerCase();
     if (!r.ok && (erroStr.includes('dados') || erroStr.includes('enviados'))) {
-      // Retry 1 (500ms delay): sem foto, sem recebedor - body mínimo com tipo MINUTA
+      const ev = { codigo: parseInt(codigo), data: data_evento || agora() };
+      // Retry 1: "ocorrencias" em vez de "eventos"
       await sleep(500);
-      const bMin = { documentos: [{ tipo: 'MINUTA', minuta: parseInt(minuta), eventos: [{ codigo: parseInt(codigo), data: data_evento || agora() }] }] };
-      if (cnpjFinal) bMin.documentos[0].cliente = cnpjFinal;
-      const { resp: r2, json: j2 } = await postOcorrencia(bMin);
-      if (r2.ok) return res.status(r2.status).json({ ...j2, _aviso: 'Registrado (body mínimo MINUTA).' });
-      // Retry 2 (500ms delay): tipo CTE
+      const bOco = { documentos: [{ tipo: 'MINUTA', minuta: parseInt(minuta), ocorrencias: [ev] }] };
+      if (cnpjFinal) bOco.documentos[0].cliente = cnpjFinal;
+      const { resp: r2, json: j2 } = await postOcorrencia(bOco);
+      if (r2.ok) return res.status(r2.status).json({ ...j2, _aviso: 'OK: ocorrencias field.' });
+      // Retry 2: "eventos" (original) mas com recebedor simplificado
       await sleep(500);
-      const bCte = { documentos: [{ tipo: 'CTE', minuta: parseInt(minuta), eventos: [{ codigo: parseInt(codigo), data: data_evento || agora() }] }] };
-      if (cnpjFinal) bCte.documentos[0].cliente = cnpjFinal;
-      const { resp: r3, json: j3 } = await postOcorrencia(bCte);
-      if (r3.ok) return res.status(r3.status).json({ ...j3, _aviso: 'Registrado (tipo CTE).' });
-      j = j3; r = r3;
+      const bEvt = { documentos: [{ tipo: 'MINUTA', minuta: parseInt(minuta), eventos: [ev] }] };
+      if (cnpjFinal) bEvt.documentos[0].cliente = cnpjFinal;
+      const { resp: r3, json: j3 } = await postOcorrencia(bEvt);
+      if (r3.ok) return res.status(r3.status).json({ ...j3, _aviso: 'OK: eventos field minimal.' });
+      // Retry 3: body completamente flat (sem wrapper documentos)
+      await sleep(500);
+      const bFlat = { tipo: 'MINUTA', minuta: parseInt(minuta), codigo_ocorrencia: parseInt(codigo), data_ocorrencia: data_evento || agora() };
+      if (cnpjFinal) bFlat.cliente = cnpjFinal;
+      const { resp: r4, json: j4 } = await postOcorrencia(bFlat);
+      if (r4.ok) return res.status(r4.status).json({ ...j4, _aviso: 'OK: flat body.' });
+      j = j4; r = r4;
     }
 
     if (!r.ok) {
