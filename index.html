@@ -623,7 +623,7 @@
 
     try {
       const r = await fetch(`/api/minuta?base=${baseSel}&codigo=${mn}`);
-      const j = await r.json();
+      const j = await parseResp(r);
 
       // Valida se a minuta realmente pertence a esta base
       // Aceita minuta com ou sem histórico de rastreamento (dados pode ser null/vazio)
@@ -1024,7 +1024,7 @@
 
     try {
       const r = await fetch(`/api/manifesto-consulta?base=${mBaseSel}&id=${id}`);
-      const j = await r.json();
+      const j = await parseResp(r);
 
       mManifestoId   = id;
       mManifestoData = j.data || {};
@@ -1132,12 +1132,38 @@
     }
   }
 
+  function compressDataUrl(dataUrl) {
+    return new Promise(resolve => {
+      const img = new Image();
+      img.onload = () => {
+        const MAX = 1200;
+        let w = img.width, h = img.height;
+        if (w > MAX || h > MAX) { if (w > h) { h = Math.round(h * MAX / w); w = MAX; } else { w = Math.round(w * MAX / h); h = MAX; } }
+        const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+        cv.getContext('2d').drawImage(img, 0, 0, w, h);
+        resolve(cv.toDataURL('image/jpeg', 0.75));
+      };
+      img.onerror = () => resolve(dataUrl);
+      img.src = dataUrl;
+    });
+  }
+
+  async function parseResp(r) {
+    const txt = await r.text();
+    try { return JSON.parse(txt); }
+    catch {
+      if (r.status === 413) return { error: 'Foto muito grande. Tire outra foto ou aproxime menos.' };
+      return { error: 'Servidor indisponível (HTTP ' + r.status + '). Tente novamente.' };
+    }
+  }
+
   function onMFotoSaidaChange() {
     const file = document.getElementById('mfoto-saida-input').files[0];
     if (!file) return;
-    mFotoSaidaNome = file.name;
+    mFotoSaidaNome = 'saida_' + Date.now() + '.jpg';
     const reader = new FileReader();
-    reader.onload = e => {
+    reader.onload = async ev => {
+      const e = { target: { result: await compressDataUrl(ev.target.result) } };
       mFotoSaidaB64 = e.target.result.split(',')[1];
       const prev = document.getElementById('mfoto-saida-preview');
       prev.src = e.target.result; prev.style.display = 'block';
@@ -1151,9 +1177,10 @@
   function onMFotoChegadaChange() {
     const file = document.getElementById('mfoto-chegada-input').files[0];
     if (!file) return;
-    mFotoChegadaNome = file.name;
+    mFotoChegadaNome = 'chegada_' + Date.now() + '.jpg';
     const reader = new FileReader();
-    reader.onload = e => {
+    reader.onload = async ev => {
+      const e = { target: { result: await compressDataUrl(ev.target.result) } };
       mFotoChegadaB64 = e.target.result.split(',')[1];
       const prev = document.getElementById('mfoto-chegada-preview');
       prev.src = e.target.result; prev.style.display = 'block';
@@ -1200,7 +1227,7 @@
           cliente:    mManifestoData?.cliente || ''
         })
       });
-      const j = await r.json();
+      const j = await parseResp(r);
       if (!r.ok) {
         let msg = j.error || j.message || 'Erro ao registrar saída efetiva.';
         const det = j.detail?.message || (typeof j.detail === 'string' ? j.detail : '');
@@ -1277,7 +1304,7 @@
           cliente:      mManifestoData?.cliente || ''
         })
       });
-      const j = await r.json();
+      const j = await parseResp(r);
       if (!r.ok) {
         let msg = j.error || j.message || 'Erro ao finalizar manifesto.';
         const pendentes = j.minutas_pendentes || [];
