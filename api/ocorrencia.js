@@ -70,6 +70,7 @@ export default async function handler(req, res) {
   try {
     const token = await login(b);
     const apiUrl = `${b.url}/tracking/ocorrencias`;
+    const withAuth = x => ({ auth: { usuario: b.usuario, senha: b.senha }, ...x });
 
     // Valida minuta
     const chk = await fetch(`${b.url}/tracking/ocorrencias/minuta?codigo=${minuta}`, {
@@ -95,6 +96,8 @@ export default async function handler(req, res) {
     // Monta documento completo (com foto)
     const documento = {
       tipo:    'MINUTA',
+      tipo_op: 'MINUTA',
+      cliente: cnpj || '',
       minuta:  parseInt(minuta),
       eventos: [eventoBase]
     };
@@ -105,7 +108,7 @@ export default async function handler(req, res) {
 
     // Tentativa 1 — body completo
     const body1 = { documentos: [documento] };
-    let { resp: r, json: j } = await safePost(apiUrl, body1, token);
+    let { resp: r, json: j } = await safePost(apiUrl, withAuth(body1), token);
     if (r.ok) return res.status(r.status).json(j);
 
     const erroStr = (j.error || j.message || '').toLowerCase();
@@ -116,16 +119,16 @@ export default async function handler(req, res) {
 
       // Tentativa 2 — sem foto, sem recebedor, campo "ocorrencias"
       await sleep(200);
-      const b2 = { documentos: [{ tipo: 'MINUTA', minuta: parseInt(minuta), ocorrencias: [ev] }] };
+      const b2 = { documentos: [{ tipo: 'MINUTA', tipo_op: 'MINUTA', cliente: cnpj || '', minuta: parseInt(minuta), ocorrencias: [ev] }] };
       if (cnpj) b2.documentos[0].cliente = cnpj;
-      const { resp: r2, json: j2 } = await safePost(apiUrl, b2, token);
+      const { resp: r2, json: j2 } = await safePost(apiUrl, withAuth(b2), token);
       if (r2.ok) return res.status(r2.status).json({ ...j2, _aviso: 'OK: campo ocorrencias.' });
 
       // Tentativa 3 — campo "eventos" mínimo
       await sleep(200);
-      const b3 = { documentos: [{ tipo: 'MINUTA', minuta: parseInt(minuta), eventos: [ev] }] };
+      const b3 = { documentos: [{ tipo: 'MINUTA', tipo_op: 'MINUTA', cliente: cnpj || '', minuta: parseInt(minuta), eventos: [ev] }] };
       if (cnpj) b3.documentos[0].cliente = cnpj;
-      const { resp: r3, json: j3 } = await safePost(apiUrl, b3, token);
+      const { resp: r3, json: j3 } = await safePost(apiUrl, withAuth(b3), token);
       if (r3.ok) return res.status(r3.status).json({ ...j3, _aviso: 'OK: eventos minimo.' });
 
       j = j3; r = r3;
