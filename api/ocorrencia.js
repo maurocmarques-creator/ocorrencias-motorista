@@ -46,6 +46,24 @@ async function safePost(url, body, token) {
   return { resp, json };
 }
 
+function validCnpj(d) {
+  if (d.length !== 14 || /^(\d)\1+$/.test(d)) return false;
+  const calc = n => { let sum = 0, pos = n - 7; for (let i = n; i >= 1; i--) { sum += d[n - i] * pos--; if (pos < 2) pos = 9; } const r = sum % 11; return r < 2 ? 0 : 11 - r; };
+  return calc(12) === +d[12] && calc(13) === +d[13];
+}
+function validCpf(d) {
+  if (d.length !== 11 || /^(\d)\1+$/.test(d)) return false;
+  const calc = n => { let sum = 0; for (let i = 0; i < n; i++) sum += d[i] * (n + 1 - i); const r = (sum * 10) % 11; return r === 10 ? 0 : r; };
+  return calc(9) === +d[9] && calc(10) === +d[10];
+}
+const validDoc = d => validCnpj(d) || validCpf(d);
+function cnpjFromRoot(root8, filial) {
+  const arr = (root8 + filial).split('').map(Number);
+  const dv = a => { const w = a.length === 12 ? [5,4,3,2,9,8,7,6,5,4,3,2] : [6,5,4,3,2,9,8,7,6,5,4,3,2]; const r = a.reduce((x, v, i) => x + v * w[i], 0) % 11; return r < 2 ? 0 : 11 - r; };
+  arr.push(dv(arr)); arr.push(dv(arr)); return arr.join('');
+}
+const BASE_ROOTS = { porto: ['22725000'], ptx: ['66511556'], pex: ['65376553'] };
+
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 export default async function handler(req, res) {
@@ -86,7 +104,7 @@ export default async function handler(req, res) {
 
     // Candidatos a CPF/CNPJ do cliente (destinatario primeiro)
     const cands = [];
-    const add = v => { const d = String(v == null ? '' : v).replace(/\D/g, ''); if ((d.length === 11 || d.length === 14) && !cands.includes(d)) cands.push(d); };
+    const add = v => { const d = String(v == null ? '' : v).replace(/\D/g, ''); if (validDoc(d) && !cands.includes(d)) cands.push(d); };
     add(cnpj);
     const walk = (o, pass, depth) => {
       if (!o || typeof o !== 'object' || depth > 5) return;
@@ -97,6 +115,8 @@ export default async function handler(req, res) {
     };
     walk(minutaData, 1, 0);
     walk(minutaData, 2, 0);
+    const nReais = cands.length;
+    for (const rt of (BASE_ROOTS[base] || [])) { add(cnpjFromRoot(rt, '0001')); add(cnpjFromRoot(rt, '0002')); }
 
     const evento = { codigo: parseInt(codigo), data: data_evento || agora() };
     if (obs) evento.obs = obs;
@@ -115,9 +135,10 @@ export default async function handler(req, res) {
 
     let r, j, lastCliente = '';
     const lista = cands.length ? cands : [''];
-    for (let i = 0; i < lista.length && i < 4; i++) {
+    const tentados = [];
+    for (let i = 0; i < lista.length && i < 6; i++) {
       if (i > 0) await sleep(400);
-      lastCliente = lista[i];
+      lastCliente = lista[i]; tentados.push(lastCliente);
       ({ resp: r, json: j } = await safePost(apiUrl, mkBody(lastCliente, true), token));
       if (r.ok) return res.status(r.status).json(j);
       if (!msgOf(j).includes('cliente')) break;
@@ -133,7 +154,7 @@ export default async function handler(req, res) {
     const doc0 = Array.isArray(minutaData) ? minutaData[0] : minutaData;
     const keys0 = doc0 && typeof doc0 === 'object' ? Object.keys(doc0) : [];
     const sentBody = JSON.stringify(mkBody(lastCliente, false));
-    return res.status(r.status).json({ ...j, _debug_sent: sentBody.substring(0, 300), _cands: cands.length, _minuta_keys: keys0.join(',').substring(0, 200) });
+    return res.status(r.status).json({ ...j, _debug_sent: sentBody.substring(0, 300), _cands: nReais + '/' + cands.length, _tentados: tentados.join(','), _dump: JSON.stringify(chkJson).substring(0, 600), _minuta_keys: keys0.join(',').substring(0, 200) });
 
   } catch (e) {
     return res.status(500).json({ error: e.message });
