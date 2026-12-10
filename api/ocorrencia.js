@@ -84,59 +84,56 @@ export default async function handler(req, res) {
       return res.status(404).json({ error: 'Minuta não pertence a esta base.' });
     }
 
-    // Monta evento base
-    const eventoBase = { codigo: parseInt(codigo), data: data_evento || agora() };
-    if (obs) eventoBase.obs = obs;
-    if (nome_recebedor || doc_recebedor) {
-      eventoBase.recebedor = { nome: nome_recebedor || '' };
-      if (doc_recebedor)  eventoBase.recebedor.documento = doc_recebedor;
-      if (grau_parentesco) eventoBase.recebedor.grau = grau_parentesco;
-    }
-
-    // Monta documento completo (com foto)
-    const documento = {
-      tipo:    'MINUTA',
-      tipo_op: 'MINUTA',
-      cliente: cnpj || '',
-      minuta:  parseInt(minuta),
-      eventos: [eventoBase]
+    // Candidatos a CPF/CNPJ do cliente (destinatario primeiro)
+    const cands = [];
+    const add = v => { const d = String(v == null ? '' : v).replace(/\D/g, ''); if ((d.length === 11 || d.length === 14) && !cands.includes(d)) cands.push(d); };
+    add(cnpj);
+    const walk = (o, pass, depth) => {
+      if (!o || typeof o !== 'object' || depth > 5) return;
+      for (const [k, v] of Object.entries(o)) {
+        if (v && typeof v === 'object') walk(v, pass, depth + 1);
+        else if (/cnpj|cpf/i.test(k) && (pass === 2 || /dest/i.test(k))) add(v);
+      }
     };
-    if (cnpj) documento.cliente = cnpj;
-    if (foto_base64 && foto_nome) {
-      documento.anexos = [{ arquivo: { nome: foto_nome, dados: foto_base64 } }];
+    walk(minutaData, 1, 0);
+    walk(minutaData, 2, 0);
+
+    const evento = { codigo: parseInt(codigo), data: data_evento || agora() };
+    if (obs) evento.obs = obs;
+    const eventoFull = { ...evento };
+    if (nome_recebedor || doc_recebedor) {
+      eventoFull.recebedor = { nome: nome_recebedor || '' };
+      if (doc_recebedor)   eventoFull.recebedor.documento = doc_recebedor;
+      if (grau_parentesco) eventoFull.recebedor.grau = grau_parentesco;
+    }
+    const mkBody = (cliente, full) => {
+      const doc = { tipo: 'MINUTA', tipo_op: 'MINUTA', cliente, minuta: parseInt(minuta), eventos: [full ? eventoFull : evento] };
+      if (full && foto_base64 && foto_nome) doc.anexos = [{ arquivo: { nome: foto_nome, dados: foto_base64 } }];
+      return { auth: { usuario: b.usuario, senha: b.senha }, documentos: [doc] };
+    };
+    const msgOf = j => JSON.stringify(j || {}).toLowerCase();
+
+    let r, j, lastCliente = '';
+    const lista = cands.length ? cands : [''];
+    for (let i = 0; i < lista.length && i < 4; i++) {
+      if (i > 0) await sleep(400);
+      lastCliente = lista[i];
+      ({ resp: r, json: j } = await safePost(apiUrl, mkBody(lastCliente, true), token));
+      if (r.ok) return res.status(r.status).json(j);
+      if (!msgOf(j).includes('cliente')) break;
     }
 
-    // Tentativa 1 — body completo
-    const body1 = { documentos: [documento] };
-    let { resp: r, json: j } = await safePost(apiUrl, withAuth(body1), token);
-    if (r.ok) return res.status(r.status).json(j);
-
-    const erroStr = (j.error || j.message || '').toLowerCase();
-    const isDataErr = erroStr.includes('dados') || erroStr.includes('enviados');
-
-    if (isDataErr) {
-      const ev = { codigo: parseInt(codigo), data: data_evento || agora() };
-
-      // Tentativa 2 — sem foto, sem recebedor, campo "ocorrencias"
-      await sleep(200);
-      const b2 = { documentos: [{ tipo: 'MINUTA', tipo_op: 'MINUTA', cliente: cnpj || '', minuta: parseInt(minuta), ocorrencias: [ev] }] };
-      if (cnpj) b2.documentos[0].cliente = cnpj;
-      const { resp: r2, json: j2 } = await safePost(apiUrl, withAuth(b2), token);
-      if (r2.ok) return res.status(r2.status).json({ ...j2, _aviso: 'OK: campo ocorrencias.' });
-
-      // Tentativa 3 — campo "eventos" mínimo
-      await sleep(200);
-      const b3 = { documentos: [{ tipo: 'MINUTA', tipo_op: 'MINUTA', cliente: cnpj || '', minuta: parseInt(minuta), eventos: [ev] }] };
-      if (cnpj) b3.documentos[0].cliente = cnpj;
-      const { resp: r3, json: j3 } = await safePost(apiUrl, withAuth(b3), token);
-      if (r3.ok) return res.status(r3.status).json({ ...j3, _aviso: 'OK: eventos minimo.' });
-
-      j = j3; r = r3;
+    if (!msgOf(j).includes('cliente')) {
+      await sleep(400);
+      const { resp: r2, json: j2 } = await safePost(apiUrl, mkBody(lastCliente, false), token);
+      if (r2.ok) return res.status(r2.status).json({ ...j2, _aviso: 'Registrado sem foto/recebedor.' });
+      r = r2; j = j2;
     }
 
-    // Retorna erro com debug
-    const sentBody = JSON.stringify(body1).replace(/"dados":"[^"]{20,}"/g, '"dados":"[BASE64...]"');
-    return res.status(r.status).json({ ...j, _debug_sent: sentBody.substring(0, 400) });
+    const doc0 = Array.isArray(minutaData) ? minutaData[0] : minutaData;
+    const keys0 = doc0 && typeof doc0 === 'object' ? Object.keys(doc0) : [];
+    const sentBody = JSON.stringify(mkBody(lastCliente, false));
+    return res.status(r.status).json({ ...j, _debug_sent: sentBody.substring(0, 300), _cands: cands.length, _minuta_keys: keys0.join(',').substring(0, 200) });
 
   } catch (e) {
     return res.status(500).json({ error: e.message });
