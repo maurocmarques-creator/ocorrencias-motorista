@@ -43,6 +43,11 @@ async function safePost(url, body, token) {
   let json;
   try { json = JSON.parse(text); }
   catch { json = { error: `HTTP ${resp.status}: resposta não-JSON do servidor` }; }
+  // A Brudam devolve HTTP 200 mesmo quando o documento falha internamente (data[].status = 0)
+  if (resp.ok && Array.isArray(json?.data)) {
+    const bad = json.data.find(d => d && (d.status === 0 || d.status === '0'));
+    if (bad) return { resp: { ok: false, status: 422 }, json: { error: bad.message || 'Falha ao registrar.', _inner: true, data: json.data } };
+  }
   return { resp, json };
 }
 
