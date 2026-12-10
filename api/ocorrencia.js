@@ -134,6 +134,7 @@ export default async function handler(req, res) {
     const msgOf = j => JSON.stringify(j || {}).toLowerCase();
 
     let r, j, lastCliente = '';
+    if (req.body && req.body.dry_run) return res.status(200).json({ dry: true, cands, nReais, dump: JSON.stringify(chkJson).substring(0, 3500) });
     const lista = cands.length ? cands : [''];
     const tentados = [];
     for (let i = 0; i < lista.length && i < 6; i++) {
