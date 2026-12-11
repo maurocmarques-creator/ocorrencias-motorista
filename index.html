@@ -800,7 +800,8 @@
       const nomeBase = { porto: 'Az Portoex', ptx: 'PTX Transporte', pex: 'Pex Logística' }[baseSel];
 
       document.getElementById('success-detail').innerHTML = `
-        <p><strong>Empresa:</strong> ${nomeBase}</p>
+        <p><strong>Empresa:</strong> ${j._empresa || nomeBase}</p>
+        ${j._aviso ? `<p style="color:#b45309">⚠️ ${j._aviso}</p>` : ''}
         <p><strong>Minuta:</strong> ${minuta}</p>
         <p><strong>Ocorrência:</strong> ${ocNome}</p>
         ${dataEvento   ? `<p><strong>Data/Hora:</strong> ${dataEvento.substring(0,16).replace('T',' ')}</p>` : ''}
