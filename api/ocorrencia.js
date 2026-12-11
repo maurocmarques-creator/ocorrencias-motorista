@@ -2,54 +2,25 @@ const BASES = {
   porto: {
     url:     'https://azportoex.brudam.com.br/api/v1',
     usuario: '80f260dcd0a7764a0e1b32e4c6595730',
-    senha:   '74bd7c5a2b5c62de4e333264dd69e2a46f4b7f4e3ebfb4adf91ad56972622d63'
+    senha:   '74bd7c5a2b5c62de4e333264dd69e2a46f4b7f4e3ebfb4adf91ad56972622d63',
+    roots:   ['22725000']
   },
   ptx: {
     url:     'https://ptxtransporte.brudam.com.br/api/v1',
     usuario: 'b45831041f9926f61af06e982cd70e63',
-    senha:   '55f13643587f0f9762df795d7cd1f81ef13faec2f789abac62fb77f7a3df1537'
+    senha:   '55f13643587f0f9762df795d7cd1f81ef13faec2f789abac62fb77f7a3df1537',
+    roots:   ['66511556']
   },
   pex: {
     url:     'https://pexlogistica.brudam.com.br/api/v1',
     usuario: '19657d11bf9e3384271a8e455631ee4e',
-    senha:   '7546b7457a2c0f2efb39524eb00fa5e858f3b4d8b03ecbf182687e8b4a93a5ba'
+    senha:   '7546b7457a2c0f2efb39524eb00fa5e858f3b4d8b03ecbf182687e8b4a93a5ba',
+    roots:   ['65376553']
   }
 };
+const NOMES = { porto: 'Az Portoex', ptx: 'PTX Transporte', pex: 'Pex Logística' };
 
-async function login(base) {
-  const r = await fetch(`${base.url}/acesso/auth/login`, {
-    method:  'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body:    JSON.stringify({ usuario: base.usuario, senha: base.senha })
-  });
-  const j = await r.json();
-  if (!j.data?.access_key) throw new Error('Falha no login: ' + j.message);
-  return j.data.access_key;
-}
-
-function agora() {
-  const d = new Date();
-  const pad = n => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-}
-
-async function safePost(url, body, token) {
-  const resp = await fetch(url, {
-    method:  'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-    body:    JSON.stringify(body)
-  });
-  const text = await resp.text();
-  let json;
-  try { json = JSON.parse(text); }
-  catch { json = { error: `HTTP ${resp.status}: resposta não-JSON do servidor` }; }
-  // A Brudam devolve HTTP 200 mesmo quando o documento falha internamente (data[].status = 0)
-  if (resp.ok && Array.isArray(json?.data)) {
-    const bad = json.data.find(d => d && (d.status === 0 || d.status === '0'));
-    if (bad) return { resp: { ok: false, status: 422 }, json: { error: bad.message || 'Falha ao registrar.', _inner: true, data: json.data } };
-  }
-  return { resp, json };
-}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 function validCnpj(d) {
   if (d.length !== 14 || /^(\d)\1+$/.test(d)) return false;
@@ -67,9 +38,114 @@ function cnpjFromRoot(root8, filial) {
   const dv = a => { const w = a.length === 12 ? [5,4,3,2,9,8,7,6,5,4,3,2] : [6,5,4,3,2,9,8,7,6,5,4,3,2]; const r = a.reduce((x, v, i) => x + v * w[i], 0) % 11; return r < 2 ? 0 : 11 - r; };
   arr.push(dv(arr)); arr.push(dv(arr)); return arr.join('');
 }
-const BASE_ROOTS = { porto: ['22725000'], ptx: ['66511556'], pex: ['65376553'] };
 
-const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function jsonOf(resp) {
+  const text = await resp.text();
+  try { return JSON.parse(text); } catch { return { error: `HTTP ${resp.status}: resposta não-JSON do servidor` }; }
+}
+
+async function login(base) {
+  const r = await fetch(`${base.url}/acesso/auth/login`, {
+    method:  'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body:    JSON.stringify({ usuario: base.usuario, senha: base.senha })
+  });
+  const j = await jsonOf(r);
+  if (!j.data?.access_key) throw new Error('Falha no login: ' + (j.message || j.error));
+  return j.data.access_key;
+}
+
+function agora() {
+  const d = new Date();
+  const pad = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+// Consulta a minuta numa base. found = existe com histórico (status 1 e dados preenchidos)
+async function consultaMinuta(base, token, minuta) {
+  const r = await fetch(`${base.url}/tracking/ocorrencias/minuta?codigo=${minuta}`, {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  const j = await jsonOf(r);
+  const item = Array.isArray(j.data) ? j.data[0] : (j.data || j);
+  const found = !!(item && (item.status === 1 || item.status === '1') && Array.isArray(item.dados) && item.dados.length > 0);
+  return { found, raw: j };
+}
+
+async function safePost(url, body, token) {
+  const resp = await fetch(url, {
+    method:  'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body:    JSON.stringify(body)
+  });
+  const json = await jsonOf(resp);
+  // A Brudam devolve HTTP 200 mesmo quando o documento falha internamente (data[].status = 0)
+  if (resp.ok && Array.isArray(json?.data)) {
+    const bad = json.data.find(d => d && (d.status === 0 || d.status === '0'));
+    if (bad) return { ok: false, status: 422, json: { error: bad.message || 'Falha ao registrar.', _inner: true, data: json.data } };
+  }
+  return { ok: resp.ok, status: resp.status, json };
+}
+
+// Registra a ocorrência numa base
+async function registrar(baseKey, b, token, minutaRaw, p) {
+  const apiUrl = `${b.url}/tracking/ocorrencias`;
+
+  // Candidatos a CPF/CNPJ do cliente: front -> destinatário da minuta -> outros CNPJ/CPF -> CNPJ da própria base
+  const cands = [];
+  const add = v => { const d = String(v == null ? '' : v).replace(/\D/g, ''); if (validDoc(d) && !cands.includes(d)) cands.push(d); };
+  add(p.cnpj);
+  const walk = (o, pass, depth) => {
+    if (!o || typeof o !== 'object' || depth > 6) return;
+    for (const [k, v] of Object.entries(o)) {
+      if (v && typeof v === 'object') walk(v, pass, depth + 1);
+      else if (/cnpj|cpf/i.test(k) && (pass === 2 || /dest/i.test(k))) add(v);
+    }
+  };
+  walk(minutaRaw, 1, 0);
+  walk(minutaRaw, 2, 0);
+  const nReais = cands.length;
+  for (const rt of b.roots) { add(cnpjFromRoot(rt, '0001')); add(cnpjFromRoot(rt, '0002')); }
+
+  const evento = { codigo: parseInt(p.codigo), data: p.data_evento || agora() };
+  if (p.obs) evento.obs = p.obs;
+  const eventoFull = { ...evento };
+  if (p.nome_recebedor || p.doc_recebedor) {
+    eventoFull.recebedor = { nome: p.nome_recebedor || '' };
+    if (p.doc_recebedor)    eventoFull.recebedor.documento = p.doc_recebedor;
+    if (p.grau_parentesco)  eventoFull.recebedor.grau = p.grau_parentesco;
+  }
+  const mkBody = (cliente, full) => {
+    const doc = { tipo: 'MINUTA', tipo_op: 'MINUTA', cliente, minuta: parseInt(p.minuta), eventos: [full ? eventoFull : evento] };
+    if (full && p.foto_base64 && p.foto_nome) doc.anexos = [{ arquivo: { nome: p.foto_nome, dados: p.foto_base64 } }];
+    return { auth: { usuario: b.usuario, senha: b.senha }, documentos: [doc] };
+  };
+  const msgOf = j => JSON.stringify(j || {}).toLowerCase();
+
+  let res, lastCliente = '';
+  const tentados = [];
+  const lista = cands.length ? cands : [''];
+  for (let i = 0; i < lista.length && i < 6; i++) {
+    if (i > 0) await sleep(400);
+    lastCliente = lista[i]; tentados.push(lastCliente);
+    res = await safePost(apiUrl, mkBody(lastCliente, true), token);
+    if (res.ok) return { ok: true, status: res.status, json: res.json, cliente: lastCliente };
+    if (!msgOf(res.json).includes('cliente')) break;
+  }
+
+  // Erro que não é de cliente nem de "documento não localizado": tenta body mínimo (sem foto/recebedor)
+  if (!msgOf(res.json).includes('cliente') && !res.json._inner) {
+    await sleep(400);
+    const r2 = await safePost(apiUrl, mkBody(lastCliente, false), token);
+    if (r2.ok) return { ok: true, status: r2.status, json: { ...r2.json, _aviso: 'Registrado sem foto/recebedor.' }, cliente: lastCliente };
+    res = r2;
+  }
+
+  return {
+    ok: false, status: res.status,
+    json: { ...res.json, _tentados: tentados.join(','), _cands: nReais + '/' + cands.length, _debug_sent: JSON.stringify(mkBody(lastCliente, false)).substring(0, 300) }
+  };
+}
 
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -79,89 +155,53 @@ export default async function handler(req, res) {
   if (req.method === 'OPTIONS') return res.status(200).end();
   if (req.method !== 'POST')    return res.status(405).json({ error: 'Método não permitido.' });
 
-  const {
-    base, minuta, cnpj, codigo, obs,
-    data_evento, nome_recebedor, doc_recebedor, grau_parentesco,
-    foto_base64, foto_nome
-  } = req.body || {};
+  const p = req.body || {};
+  const { base, minuta, codigo } = p;
 
-  const b = BASES[base];
-  if (!b)      return res.status(400).json({ error: 'Base inválida.' });
-  if (!minuta) return res.status(400).json({ error: 'Número da minuta obrigatório.' });
-  if (!codigo) return res.status(400).json({ error: 'Código da ocorrência obrigatório.' });
+  if (!BASES[base]) return res.status(400).json({ error: 'Base inválida.' });
+  if (!minuta)      return res.status(400).json({ error: 'Número da minuta obrigatório.' });
+  if (!codigo)      return res.status(400).json({ error: 'Código da ocorrência obrigatório.' });
 
   try {
-    const token = await login(b);
-    const apiUrl = `${b.url}/tracking/ocorrencias`;
-    const withAuth = x => ({ auth: { usuario: b.usuario, senha: b.senha }, ...x });
+    // 1) Base escolhida
+    let baseKey = base;
+    let b = BASES[baseKey];
+    let token = await login(b);
+    let chk = await consultaMinuta(b, token, minuta);
+    let aviso = null;
 
-    // Valida minuta
-    const chk = await fetch(`${b.url}/tracking/ocorrencias/minuta?codigo=${minuta}`, {
-      headers: { Authorization: `Bearer ${token}` }
-    });
-    const chkJson = await chk.json();
-    const minutaData = chkJson.data ?? chkJson;
-    const exists = Array.isArray(minutaData) ? minutaData.length > 0
-                 : minutaData && Object.keys(minutaData).length > 0;
-    if (!exists || chk.status === 404) {
-      return res.status(404).json({ error: 'Minuta não pertence a esta base.' });
-    }
-
-    // Candidatos a CPF/CNPJ do cliente (destinatario primeiro)
-    const cands = [];
-    const add = v => { const d = String(v == null ? '' : v).replace(/\D/g, ''); if (validDoc(d) && !cands.includes(d)) cands.push(d); };
-    add(cnpj);
-    const walk = (o, pass, depth) => {
-      if (!o || typeof o !== 'object' || depth > 5) return;
-      for (const [k, v] of Object.entries(o)) {
-        if (v && typeof v === 'object') walk(v, pass, depth + 1);
-        else if (/cnpj|cpf/i.test(k) && (pass === 2 || /dest/i.test(k))) add(v);
+    // 2) Não achou nesta base: procura nas outras (ex.: motorista escolheu a empresa errada)
+    if (!chk.found) {
+      for (const k of Object.keys(BASES).filter(x => x !== base)) {
+        await sleep(350);
+        try {
+          const bk = BASES[k];
+          const tk = await login(bk);
+          const c2 = await consultaMinuta(bk, tk, minuta);
+          if (c2.found) {
+            baseKey = k; b = bk; token = tk; chk = c2;
+            aviso = `Minuta pertence a ${NOMES[k]} (empresa corrigida automaticamente).`;
+            break;
+          }
+        } catch (_) { /* ignora e segue */ }
       }
-    };
-    walk(minutaData, 1, 0);
-    walk(minutaData, 2, 0);
-    const nReais = cands.length;
-    for (const rt of (BASE_ROOTS[base] || [])) { add(cnpjFromRoot(rt, '0001')); add(cnpjFromRoot(rt, '0002')); }
-
-    const evento = { codigo: parseInt(codigo), data: data_evento || agora() };
-    if (obs) evento.obs = obs;
-    const eventoFull = { ...evento };
-    if (nome_recebedor || doc_recebedor) {
-      eventoFull.recebedor = { nome: nome_recebedor || '' };
-      if (doc_recebedor)   eventoFull.recebedor.documento = doc_recebedor;
-      if (grau_parentesco) eventoFull.recebedor.grau = grau_parentesco;
-    }
-    const mkBody = (cliente, full) => {
-      const doc = { tipo: 'MINUTA', tipo_op: 'MINUTA', cliente, minuta: parseInt(minuta), eventos: [full ? eventoFull : evento] };
-      if (full && foto_base64 && foto_nome) doc.anexos = [{ arquivo: { nome: foto_nome, dados: foto_base64 } }];
-      return { auth: { usuario: b.usuario, senha: b.senha }, documentos: [doc] };
-    };
-    const msgOf = j => JSON.stringify(j || {}).toLowerCase();
-
-    let r, j, lastCliente = '';
-    if (req.body && req.body.dry_run) return res.status(200).json({ dry: true, cands, nReais, dump: JSON.stringify(chkJson).substring(0, 3500) });
-    const lista = cands.length ? cands : [''];
-    const tentados = [];
-    for (let i = 0; i < lista.length && i < 6; i++) {
-      if (i > 0) await sleep(400);
-      lastCliente = lista[i]; tentados.push(lastCliente);
-      ({ resp: r, json: j } = await safePost(apiUrl, mkBody(lastCliente, true), token));
-      if (r.ok) return res.status(r.status).json(j);
-      if (!msgOf(j).includes('cliente')) break;
     }
 
-    if (!msgOf(j).includes('cliente')) {
-      await sleep(400);
-      const { resp: r2, json: j2 } = await safePost(apiUrl, mkBody(lastCliente, false), token);
-      if (r2.ok) return res.status(r2.status).json({ ...j2, _aviso: 'Registrado sem foto/recebedor.' });
-      r = r2; j = j2;
+    if (p.dry_run) {
+      return res.status(200).json({ dry: true, baseUsada: baseKey, found: chk.found, aviso, dump: JSON.stringify(chk.raw).substring(0, 1500) });
     }
 
-    const doc0 = Array.isArray(minutaData) ? minutaData[0] : minutaData;
-    const keys0 = doc0 && typeof doc0 === 'object' ? Object.keys(doc0) : [];
-    const sentBody = JSON.stringify(mkBody(lastCliente, false));
-    return res.status(r.status).json({ ...j, _debug_sent: sentBody.substring(0, 300), _cands: nReais + '/' + cands.length, _tentados: tentados.join(','), _dump: JSON.stringify(chkJson).substring(0, 600), _minuta_keys: keys0.join(',').substring(0, 200) });
+    await sleep(350);
+    const out = await registrar(baseKey, b, token, chk.raw, p);
+    if (out.ok) {
+      return res.status(out.status).json({ ...out.json, _base: baseKey, _empresa: NOMES[baseKey], ...(aviso ? { _aviso: aviso } : {}) });
+    }
 
+    // Falhou: se a minuta não foi localizada em nenhuma base, mensagem clara
+    if (out.json?._inner && !chk.found) {
+      return res.status(404).json({ error: `Minuta ${minuta} não localizada em nenhuma das 3 empresas. Confira se digitou o número MD (minuta), e não o número do CT-e.` });
+    }
+    return res.status(out.status).json(out.json);
   } catch (e) {
     return res.status(500).json({ error: e.message });
   }
