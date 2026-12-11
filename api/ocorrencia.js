@@ -170,23 +170,6 @@ export default async function handler(req, res) {
     let chk = await consultaMinuta(b, token, minuta);
     let aviso = null;
 
-    // 2) Não achou nesta base: procura nas outras (ex.: motorista escolheu a empresa errada)
-    if (!chk.found) {
-      for (const k of Object.keys(BASES).filter(x => x !== base)) {
-        await sleep(350);
-        try {
-          const bk = BASES[k];
-          const tk = await login(bk);
-          const c2 = await consultaMinuta(bk, tk, minuta);
-          if (c2.found) {
-            baseKey = k; b = bk; token = tk; chk = c2;
-            aviso = `Minuta pertence a ${NOMES[k]} (empresa corrigida automaticamente).`;
-            break;
-          }
-        } catch (_) { /* ignora e segue */ }
-      }
-    }
-
     if (p.dry_run) {
       return res.status(200).json({ dry: true, baseUsada: baseKey, found: chk.found, aviso, dump: JSON.stringify(chk.raw).substring(0, 1500) });
     }
@@ -197,9 +180,9 @@ export default async function handler(req, res) {
       return res.status(out.status).json({ ...out.json, _base: baseKey, _empresa: NOMES[baseKey], ...(aviso ? { _aviso: aviso } : {}) });
     }
 
-    // Falhou: se a minuta não foi localizada em nenhuma base, mensagem clara
-    if (out.json?._inner && !chk.found) {
-      return res.status(404).json({ error: `Minuta ${minuta} não localizada em nenhuma das 3 empresas. Confira se digitou o número MD (minuta), e não o número do CT-e.` });
+    // Falhou: minuta não localizada na empresa escolhida (NÃO troca de empresa: números de minuta se repetem entre empresas)
+    if (out.json?._inner && /localizad/i.test(String(out.json.error))) {
+      return res.status(404).json({ error: `Minuta ${minuta} não localizada na empresa ${NOMES[baseKey]}. Confira se a empresa selecionada e o número MD (minuta, não o CT-e) estão corretos.` });
     }
     return res.status(out.status).json(out.json);
   } catch (e) {
