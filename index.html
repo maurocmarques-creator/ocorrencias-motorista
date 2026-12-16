@@ -315,6 +315,7 @@
     </label>
     <button class="btn btn-primary" id="imp-aplicar" onclick="impAplicar()" disabled>APLICAR</button>
     <button class="btn" style="margin-top:8px;background:#e0e0e0;color:#333" onclick="impLimpar()">Limpar lista</button>
+    <button class="btn" style="margin-top:8px;background:#fff3e0;color:#e65100" onclick="impBaixarErros()">Baixar imagens com erro (ZIP)</button>
   </div>
 </div>
 </div>
@@ -1690,6 +1691,18 @@
     impRender();
   }
 
+  function impUrl(it) { return it.url || (it.url = URL.createObjectURL(it.blob)); }
+  async function impBaixarErros() {
+    const er = IMP.itens.filter(i => i.estado === 'erro' && i.blob);
+    if (!er.length) { alert('Nenhuma imagem com erro.'); return; }
+    await _loadScript('https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js');
+    const z = new JSZip();
+    er.forEach((i, k) => z.file(String(k + 1).padStart(2, '0') + '_' + i.nome, i.blob));
+    const b = await z.generateAsync({ type: 'blob' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'imagens_com_erro.zip';
+    document.body.appendChild(a); a.click(); a.remove();
+  }
+
   function impRender() {
     const icone = { aguardando: '⏳', processando: '🔄', ok: '✅', anexo: '📎', erro: '❌', dup: '⏭️', sim: '🔍' };
     const lista = document.getElementById('imp-lista');
@@ -1697,7 +1710,7 @@
       '<div style="display:flex;gap:8px;padding:8px 6px;border-bottom:1px solid #eee;font-size:13px;align-items:flex-start">' +
       '<span style="font-size:16px">' + (icone[it.estado] || '•') + '</span>' +
       '<div style="flex:1;min-width:0"><div style="font-weight:600;word-break:break-all">' + (i + 1) + '. ' + it.nome + '</div>' +
-      (it.msg ? '<div style="color:#555;word-break:break-word">' + it.msg + '</div>' : '') + '</div></div>'
+      (it.msg ? '<div style="color:#555;word-break:break-word">' + it.msg + '</div>' : '') + (it.estado === 'erro' && it.blob ? '<a href="' + impUrl(it) + '" target="_blank"><img src="' + impUrl(it) + '" style="max-width:100%;max-height:170px;margin-top:6px;border-radius:6px;border:1px solid #ccc"></a>' : '') + '</div></div>'
     ).join('');
     const c = e => IMP.itens.filter(i => i.estado === e).length;
     const pend = c('aguardando') + c('erro');
