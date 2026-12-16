@@ -802,7 +802,7 @@
           data_evento:   dataEvento,
           nome_recebedor: nomeRecebedor,
           doc_recebedor:  docRecebedor,
-          foto_base64:   fotoB64  || null,
+          foto_base64:   (parseInt(cod) === 1 ? (fotoB64 || null) : null),
           foto_nome:     fotoNome || null
         })
       });
@@ -894,7 +894,7 @@
           const digits = raw.replace(/\D/g,'');
           const km = digits.match(/(\d{44})/);
           if (km) { _dacteBase = CNPJ_BASE_MAP[km[1].substring(6,14)] || null; window._dacteChave = km[1]; }
-          if (km && _dacteBase) { document.getElementById('dacte-scan-status').innerHTML = '✅ Chave lida — buscando minuta...'; setTimeout(fecharDacteScanner, 500); }
+          if (km && _dacteBase) { try { const v = document.getElementById('dacte-video'); if (v && v.videoWidth) setFotoComprovante(v, v.videoWidth, v.videoHeight); } catch (_) {} document.getElementById('dacte-scan-status').innerHTML = '✅ Chave lida — buscando minuta...'; setTimeout(fecharDacteScanner, 500); }
           if (_dacteBase && !window._dacteAutoClose) {
             window._dacteAutoClose = setTimeout(() => {
               if (_dacteBase && !_dacteMinuta) {
@@ -1466,6 +1466,23 @@
     return out.sort((a, b) => b.score - a.score).slice(0, 4);
   }
 
+  // Usa a foto do DACTE (galeria ou quadro da câmera) como comprovante da ocorrência
+  function setFotoComprovante(source, sw, sh) {
+    const MAX = 1200;
+    let w = sw, h = sh;
+    if (w > MAX || h > MAX) { if (w > h) { h = Math.round(h * MAX / w); w = MAX; } else { w = Math.round(w * MAX / h); h = MAX; } }
+    const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    cv.getContext('2d').drawImage(source, 0, 0, w, h);
+    const compressed = cv.toDataURL('image/jpeg', 0.80);
+    fotoB64 = compressed.split(',')[1];
+    fotoNome = `foto_comprovante_${Date.now()}.jpg`;
+    const prev = document.getElementById('foto-preview');
+    prev.src = compressed; prev.style.display = 'block';
+    document.getElementById('foto-icon').style.display = 'none';
+    document.getElementById('foto-txt').style.display = 'none';
+    document.getElementById('foto-badge').style.display = 'inline-block';
+  }
+
   // ── Ler DACTE a partir de uma foto (código de barras da chave ou QR Code) ──
   async function lerDacteDeFoto(inp) {
     const file = inp.files && inp.files[0];
@@ -1555,7 +1572,8 @@
         if (opt.querySelector('input[value="' + base + '"]')) selectBase(opt, base);
       });
       document.getElementById('minuta').value = chave;
-      show('✅ Chave lida — buscando minuta...', true);
+      try { setFotoComprovante(img, img.width, img.height); } catch (_) {}
+      show('✅ Chave lida — foto guardada como comprovante. Buscando minuta...', true);
       inp.value = '';
       await buscarMinuta();
     } catch (e) {
