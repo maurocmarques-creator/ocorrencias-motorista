@@ -292,7 +292,33 @@
 <nav class="nav-menu">
   <div class="nav-item" id="nav-manifesto" onclick="selectMenu('manifesto')">MANIFESTO</div>
   <div class="nav-item active" id="nav-minuta" onclick="selectMenu('minuta')">MINUTA</div>
+      <div class="nav-item" id="nav-importar" onclick="selectMenu('importar')">IMPORTAR</div>
 </nav>
+
+<!-- ── Seção Importar (lote de comprovantes) ── -->
+<div id="section-importar" class="menu-section">
+<div class="container">
+  <div class="card">
+    <h2>Importar comprovantes</h2>
+    <p style="font-size:13px;color:#555;line-height:1.5;margin-bottom:12px">
+      Escolha várias imagens ou um arquivo <b>.zip</b>. Ao tocar em <b>APLICAR</b>, para cada imagem o app lê o código de barras / QR Code,
+      acha a minuta e registra <b>Entrega Realizada</b> (documento 00000, recebedor "Assinatura") com a data da
+      <b>previsão de entrega às 16:00</b>, anexando a imagem como comprovante.
+      Se a minuta <b>já tiver baixa</b>, apenas o comprovante é anexado e a baixa existente é mantida.
+    </p>
+    <input type="file" id="imp-input" multiple accept="image/*,.zip,application/zip,application/x-zip-compressed" style="display:none" onchange="impCarregar(this)">
+    <button class="btn btn-primary" style="background:#2e7d32" onclick="document.getElementById('imp-input').click()">📁 Importar imagens / ZIP</button>
+    <div id="imp-resumo" style="margin:12px 0 4px;font-size:13px;color:#333"></div>
+    <div id="imp-lista" style="margin:8px 0"></div>
+    <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin:10px 0">
+      <input type="checkbox" id="imp-simular"> Somente simular (lê e confere, mas não registra nada)
+    </label>
+    <button class="btn btn-primary" id="imp-aplicar" onclick="impAplicar()" disabled>APLICAR</button>
+    <button class="btn" style="margin-top:8px;background:#e0e0e0;color:#333" onclick="impLimpar()">Limpar lista</button>
+  </div>
+</div>
+</div>
+
 
 <!-- ── Seção Manifesto ── -->
 <div id="section-manifesto" class="menu-section">
@@ -1616,6 +1642,203 @@
       show('❌ ' + e.message, false);
     }
   }
+
+  // ══════════════════════════════════════════════════════════════
+  // IMPORTAR EM LOTE: várias imagens ou ZIP -> lê chave -> acha minuta -> baixa (ou só anexa)
+  // Data da entrega = previsão de entrega da minuta às 16:00
+  // ══════════════════════════════════════════════════════════════
+  const IMP = { itens: [], vistas: new Set(), rodando: false };
+  const _impSleep = ms => new Promise(r => setTimeout(r, ms));
+  const IMP_NOMES = { porto: 'Az Portoex', ptx: 'PTX Transporte', pex: 'Pex Logística' };
+
+  function impTipoMime(nome) {
+    const e = (nome.split('.').pop() || '').toLowerCase();
+    return e === 'png' ? 'image/png' : e === 'webp' ? 'image/webp' : e === 'bmp' ? 'image/bmp' : 'image/jpeg';
+  }
+
+  async function impCarregar(inp) {
+    const files = [...(inp.files || [])];
+    inp.value = '';
+    const res = document.getElementById('imp-resumo');
+    res.textContent = 'Carregando arquivos...';
+    for (const f of files) {
+      try {
+        if (/\.zip$/i.test(f.name) || /zip/i.test(f.type)) {
+          await _loadScript('https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js');
+          const zip = await JSZip.loadAsync(f);
+          const nomes = Object.keys(zip.files)
+            .filter(n => !zip.files[n].dir && /\.(jpe?g|png|webp|bmp)$/i.test(n) && !/__MACOSX/.test(n))
+            .sort();
+          for (const n of nomes) {
+            const buf = await zip.files[n].async('arraybuffer');
+            const nome = n.split('/').pop();
+            IMP.itens.push({ nome, blob: new Blob([buf], { type: impTipoMime(nome) }), estado: 'aguardando', msg: '' });
+          }
+        } else if ((f.type || '').startsWith('image/')) {
+          IMP.itens.push({ nome: f.name, blob: f, estado: 'aguardando', msg: '' });
+        }
+      } catch (e) {
+        IMP.itens.push({ nome: f.name, blob: null, estado: 'erro', msg: 'Não consegui abrir o arquivo: ' + e.message });
+      }
+    }
+    impRender();
+  }
+
+  function impLimpar() {
+    if (IMP.rodando) return;
+    IMP.itens = []; IMP.vistas = new Set();
+    impRender();
+  }
+
+  function impRender() {
+    const icone = { aguardando: '⏳', processando: '🔄', ok: '✅', anexo: '📎', erro: '❌', dup: '⏭️', sim: '🔍' };
+    const lista = document.getElementById('imp-lista');
+    lista.innerHTML = IMP.itens.map((it, i) =>
+      '<div style="display:flex;gap:8px;padding:8px 6px;border-bottom:1px solid #eee;font-size:13px;align-items:flex-start">' +
+      '<span style="font-size:16px">' + (icone[it.estado] || '•') + '</span>' +
+      '<div style="flex:1;min-width:0"><div style="font-weight:600;word-break:break-all">' + (i + 1) + '. ' + it.nome + '</div>' +
+      (it.msg ? '<div style="color:#555;word-break:break-word">' + it.msg + '</div>' : '') + '</div></div>'
+    ).join('');
+    const c = e => IMP.itens.filter(i => i.estado === e).length;
+    const pend = c('aguardando') + c('erro');
+    document.getElementById('imp-resumo').innerHTML = IMP.itens.length
+      ? IMP.itens.length + ' imagem(ns) · ✅ ' + c('ok') + ' baixa(s) · 📎 ' + c('anexo') + ' anexo(s) · 🔍 ' + c('sim') + ' simulada(s) · ❌ ' + c('erro') + ' erro(s)' + (c('dup') ? ' · ⏭️ ' + c('dup') + ' repetida(s)' : '')
+      : 'Nenhuma imagem carregada.';
+    document.getElementById('imp-aplicar').disabled = IMP.rodando || pend === 0;
+  }
+
+  // Lê a chave de 44 dígitos (código de barras ou QR) de uma imagem
+  async function decodificarChave(img) {
+    await _loadScript('https://cdn.jsdelivr.net/npm/@zxing/library@0.19.3/umd/index.min.js');
+    const hints = new Map();
+    hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [ZXing.BarcodeFormat.QR_CODE, ZXing.BarcodeFormat.CODE_128, ZXing.BarcodeFormat.CODE_39, ZXing.BarcodeFormat.CODE_93, ZXing.BarcodeFormat.ITF, ZXing.BarcodeFormat.EAN_13, ZXing.BarcodeFormat.EAN_8]);
+    hints.set(ZXing.DecodeHintType.TRY_HARDER, true);
+    const reader = new ZXing.MultiFormatReader();
+    reader.setHints(hints);
+    const tryCv = cv => {
+      try {
+        const t = reader.decode(new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(new ZXing.HTMLCanvasElementLuminanceSource(cv)))).getText();
+        const m = t.replace(/\D/g, '').match(/(\d{44})/);
+        return m ? m[1] : null;
+      } catch (_) { return null; }
+    };
+    const draw = (sx, sy, sw, sh, scale, rot) => {
+      let w = Math.round(sw * scale), h = Math.round(sh * scale);
+      const k = Math.min(1, 2400 / Math.max(w, h)); w = Math.round(w * k); h = Math.round(h * k);
+      const cv = document.createElement('canvas');
+      if (rot % 180 === 0) { cv.width = w; cv.height = h; } else { cv.width = h; cv.height = w; }
+      const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height);
+      cx.translate(cv.width / 2, cv.height / 2); cx.rotate(rot * Math.PI / 180);
+      cx.drawImage(img, sx, sy, sw, sh, -w / 2, -h / 2, w, h);
+      return cv;
+    };
+    // Etapa 1: localiza o código pela textura e lê só a região
+    for (const bx of acharBarras(img)) {
+      const horiz = bx.orient === 'H';
+      for (const padF of [0, 0.15, 0.4]) {
+        const pAc = (horiz ? bx.w : bx.h) * padF, pAl = (horiz ? bx.h : bx.w) * 0.03;
+        const sx = Math.max(0, bx.x - (horiz ? pAc : pAl)), sy = Math.max(0, bx.y - (horiz ? pAl : pAc));
+        const sw = Math.min(img.width - sx, bx.w + 2 * (horiz ? pAc : pAl)), sh = Math.min(img.height - sy, bx.h + 2 * (horiz ? pAl : pAc));
+        for (const scale of [1, 1.5, 2.5]) for (const rot of (horiz ? [90, 270] : [0, 180])) {
+          const k = tryCv(draw(sx, sy, sw, sh, scale, rot)); if (k) return k;
+        }
+      }
+      await _impSleep(0);
+    }
+    // Etapa 2 (reserva): foto inteira, faixas e quadrantes
+    const regs = [[0, 0, 1, 1]];
+    for (let p = 0; p <= 0.7; p += 0.1) { regs.push([p, 0, 0.3, 1]); regs.push([0, p, 1, 0.3]); }
+    for (const [x, y] of [[0, 0], [0.5, 0], [0, 0.5], [0.5, 0.5], [0.25, 0.25]]) regs.push([x, y, 0.5, 0.5]);
+    for (const scale of [1, 2]) {
+      for (const [rx, ry, rw, rh] of regs) for (const rot of [0, 90]) {
+        const k = tryCv(draw(Math.round(rx * img.width), Math.round(ry * img.height), Math.round(rw * img.width), Math.round(rh * img.height), scale, rot)); if (k) return k;
+      }
+      await _impSleep(0);
+    }
+    return null;
+  }
+
+  async function impProcessar(it, simular) {
+    const url = URL.createObjectURL(it.blob);
+    try {
+      const img = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('Imagem inválida')); im.src = url; });
+      it.msg = 'Lendo o código...'; impRender();
+      const chave = await decodificarChave(img);
+      if (!chave) { it.estado = 'erro'; it.msg = 'Não consegui ler o código de barras / QR Code desta imagem.'; return; }
+      if (IMP.vistas.has(chave)) { it.estado = 'dup'; it.msg = 'Mesmo CT-e de outra imagem do lote (ignorada).'; return; }
+      const base = CNPJ_BASE_MAP[chave.substring(6, 14)];
+      if (!base) { it.estado = 'erro'; it.msg = 'CNPJ da chave não é de nenhuma das 3 empresas.'; return; }
+
+      const jc = await parseResp(await fetch('/api/minuta?base=' + base + '&chave=' + chave));
+      if (!jc._minuta) { it.estado = 'erro'; it.msg = IMP_NOMES[base] + ': ' + (jc.error || 'CT-e não encontrado.'); return; }
+      const minuta = String(jc._minuta);
+      await _impSleep(500);
+      const jm = await parseResp(await fetch('/api/minuta?base=' + base + '&codigo=' + minuta));
+      const dados = (jm.data && jm.data[0] && Array.isArray(jm.data[0].dados)) ? jm.data[0].dados : [];
+      const ev = dados.find(d => d.razao_destinatario) || dados[0] || {};
+      const jaBaixada = dados.some(d => /ENTREGA REALIZADA/i.test(d.descricao || ''));
+      const hoje = new Date(); const p2 = n => String(n).padStart(2, '0');
+      const prev = String(ev.previsao_entrega || '').substring(0, 10) || (hoje.getFullYear() + '-' + p2(hoje.getMonth() + 1) + '-' + p2(hoje.getDate()));
+      const dataEvento = prev + ' 16:00:00';
+      const rotulo = IMP_NOMES[base] + ' · minuta ' + minuta + ' · ';
+      IMP.vistas.add(chave);
+
+      if (simular) {
+        it.estado = 'sim';
+        it.msg = rotulo + (jaBaixada ? 'já tem baixa → só anexaria o comprovante' : 'registraria Entrega Realizada em ' + prev + ' às 16:00');
+        return;
+      }
+
+      // foto comprimida (máx 1200px, JPEG 80%)
+      const MAX = 1200; let w = img.width, h = img.height;
+      if (w > MAX || h > MAX) { if (w > h) { h = Math.round(h * MAX / w); w = MAX; } else { w = Math.round(w * MAX / h); h = MAX; } }
+      const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+      cv.getContext('2d').drawImage(img, 0, 0, w, h);
+      const fotoB64 = cv.toDataURL('image/jpeg', 0.80).split(',')[1];
+
+      it.msg = rotulo + 'registrando...'; impRender();
+      await _impSleep(500);
+      const r = await fetch('/api/ocorrencia', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          base, minuta: parseInt(minuta), cnpj: ev.cnpj_destinatario || '', codigo: 1,
+          data_evento: dataEvento, nome_recebedor: 'Assinatura', doc_recebedor: '00000',
+          foto_base64: fotoB64, foto_nome: 'foto_comprovante_' + Date.now() + '.jpg',
+          modo_comprovante: true
+        })
+      });
+      const j = await parseResp(r);
+      if (!r.ok) { it.estado = 'erro'; it.msg = rotulo + (j.error || j.message || JSON.stringify(j).substring(0, 160)); return; }
+      if (j._modo === 'anexo') { it.estado = 'anexo'; it.msg = rotulo + 'já tinha baixa — comprovante anexado, baixa mantida.'; }
+      else { it.estado = 'ok'; it.msg = rotulo + 'baixa registrada em ' + prev + ' às 16:00 (comprovante anexado).'; }
+    } catch (e) {
+      it.estado = 'erro'; it.msg = e.message;
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  async function impAplicar() {
+    if (IMP.rodando) return;
+    const simular = document.getElementById('imp-simular').checked;
+    const fila = IMP.itens.filter(i => (i.estado === 'aguardando' || i.estado === 'erro' || (simular && i.estado === 'sim')) && i.blob);
+    if (!fila.length) return;
+    if (!simular && !confirm('Registrar ' + fila.length + ' comprovante(s) agora?')) return;
+    IMP.rodando = true; IMP.vistas = new Set();
+    IMP.itens.forEach(i => { if (i.estado === 'sim') { i.estado = 'aguardando'; } });
+    impRender();
+    let n = 0;
+    for (const it of fila) {
+      n++;
+      it.estado = 'processando'; it.msg = 'Processando (' + n + '/' + fila.length + ')...'; impRender();
+      await impProcessar(it, simular);
+      impRender();
+      await _impSleep(900);
+    }
+    IMP.rodando = false;
+    impRender();
+  }
+
 </script>
 
 </body>
