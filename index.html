@@ -669,6 +669,8 @@
       const ev = dadosArr.find(d => d.razao_destinatario) || dadosArr[0] || {};
 
       cnpjDest = ev.cnpj_destinatario || '';
+      window._previsaoEntrega = ev.previsao_entrega || '';
+      window._previsaoHora = ev.previsao_hora || '';
 
       const nomeBase = { porto: 'Az Portoex', ptx: 'PTX Transporte', pex: 'Pex Logística' }[baseSel];
 
@@ -766,6 +768,11 @@
     let docRecebedor  = null;
 
     if (cod === '1') {
+      if (MODO_COMPROVANTE && window._previsaoEntrega) {
+        const de = document.getElementById('data-entrega'), he = document.getElementById('hora-entrega');
+        if (!de.value) de.value = String(window._previsaoEntrega).substring(0, 10);
+        if (!he.value) he.value = String(window._previsaoHora || '12:00').substring(0, 5);
+      }
       const dataEnt  = document.getElementById('data-entrega').value;
       const horaEnt  = document.getElementById('hora-entrega').value;
       nomeRecebedor  = document.getElementById('nome-recebedor').value.trim();
@@ -1493,6 +1500,10 @@
     if (!st2 || !st2.classList.contains('active')) return;
     const sel = document.getElementById('ocorrencia');
     sel.value = '1'; onOcorrenciaChange();
+    if (window._previsaoEntrega) {
+      document.getElementById('data-entrega').value = String(window._previsaoEntrega).substring(0, 10);
+      if (window._previsaoHora) document.getElementById('hora-entrega').value = String(window._previsaoHora).substring(0, 5);
+    }
     document.getElementById('doc-recebedor').value = '0000';
     document.getElementById('nome-recebedor').value = 'Comprovante capturado, verificar imagem';
     const info = document.getElementById('minuta-info');
