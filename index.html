@@ -443,6 +443,12 @@
       📷 Escanear DACTE
       <div class="dacte-sub">Aponte a câmera para o QR Code e para o código MD do documento</div>
     </div>
+        <div class="dacte-btn" style="margin-top:8px;background:#2e7d32" onclick="document.getElementById('dacte-foto-input').click()">
+      🖼️ Ler DACTE de uma foto
+      <div class="dacte-sub">Escolha da galeria a foto do código de barras ou do QR Code</div>
+    </div>
+    <input type="file" id="dacte-foto-input" accept="image/*" style="display:none" onchange="lerDacteDeFoto(this)">
+    <div id="dacte-foto-status" style="display:none;margin:8px 0;padding:10px;border-radius:8px;font-size:13px;word-break:break-all"></div>
     <div id="dacte-box" class="card" style="display:none;padding:0;overflow:hidden"></div>
     <!-- Modal câmera ao vivo -->
     <div id="dacte-modal" style="display:none;position:fixed;inset:0;background:#000;z-index:9999;flex-direction:column;align-items:center;justify-content:flex-start;">
@@ -1419,6 +1425,60 @@
     const sel = document.getElementById('ocorrencia');
     if (sel) sel.addEventListener(ev, () => onOcorrenciaChange());
   });
+
+  // ── Ler DACTE a partir de uma foto (código de barras da chave ou QR Code) ──
+  async function lerDacteDeFoto(inp) {
+    const file = inp.files && inp.files[0];
+    const st = document.getElementById('dacte-foto-status');
+    const show = (msg, ok) => { st.style.display = 'block'; st.style.background = ok === false ? '#fdecea' : ok ? '#e8f5e9' : '#fff8e1'; st.style.color = ok === false ? '#8a1c1c' : ok ? '#1b5e20' : '#7a5b00'; st.innerHTML = msg; };
+    if (!file) return;
+    show('⏳ Lendo a foto...');
+    try {
+      await _loadScript('https://cdn.jsdelivr.net/npm/@zxing/library@0.19.3/umd/index.min.js');
+      const url = URL.createObjectURL(file);
+      const img = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('Não consegui abrir a imagem.')); im.src = url; });
+      const hints = new Map();
+      hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [ZXing.BarcodeFormat.QR_CODE, ZXing.BarcodeFormat.CODE_128, ZXing.BarcodeFormat.CODE_39, ZXing.BarcodeFormat.CODE_93, ZXing.BarcodeFormat.ITF, ZXing.BarcodeFormat.EAN_13, ZXing.BarcodeFormat.EAN_8]);
+      hints.set(ZXing.DecodeHintType.TRY_HARDER, true);
+      const reader = new ZXing.MultiFormatReader();
+      reader.setHints(hints);
+      let chave = null; const lidos = [];
+      outer:
+      for (const maxSide of [2000, 1300, 900]) {
+        for (const rot of [0, 90, 270, 180]) {
+          const sc = Math.min(1, maxSide / Math.max(img.width, img.height));
+          const w = Math.round(img.width * sc), hh = Math.round(img.height * sc);
+          const cv = document.createElement('canvas');
+          if (rot % 180 === 0) { cv.width = w; cv.height = hh; } else { cv.width = hh; cv.height = w; }
+          const cx = cv.getContext('2d');
+          cx.translate(cv.width / 2, cv.height / 2); cx.rotate(rot * Math.PI / 180);
+          cx.drawImage(img, -w / 2, -hh / 2, w, hh);
+          try {
+            const bmp = new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(new ZXing.HTMLCanvasElementLuminanceSource(cv)));
+            const r = reader.decode(bmp);
+            const txt = r.getText(); lidos.push(txt.substring(0, 30));
+            const m = txt.replace(/\D/g, '').match(/(\d{44})/);
+            if (m) { chave = m[1]; break outer; }
+          } catch (_) { /* nada nesta rotação/escala */ }
+        }
+      }
+      URL.revokeObjectURL(url);
+      if (!chave) {
+        return show('❌ Não encontrei a chave de 44 dígitos na foto.' + (lidos.length ? ' Li apenas: ' + lidos.join(', ') : '') + '<br>Tente uma foto mais nítida e de perto do código de barras (ou do QR Code), ou digite a minuta.', false);
+      }
+      const base = CNPJ_BASE_MAP[chave.substring(6, 14)];
+      if (!base) return show('❌ Chave lida (' + chave.substring(0, 20) + '…), mas o CNPJ não é de nenhuma das 3 empresas.', false);
+      document.querySelectorAll('#section-minuta .radio-option').forEach(opt => {
+        if (opt.querySelector('input[value="' + base + '"]')) selectBase(opt, base);
+      });
+      document.getElementById('minuta').value = chave;
+      show('✅ Chave lida — buscando minuta...', true);
+      inp.value = '';
+      await buscarMinuta();
+    } catch (e) {
+      show('❌ ' + e.message, false);
+    }
+  }
 </script>
 
 </body>
