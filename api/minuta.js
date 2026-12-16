@@ -30,17 +30,25 @@ async function login(base) {
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
 
-  const { base, codigo } = req.query;
+  const { base, codigo, chave } = req.query;
   const b = BASES[base];
   if (!b)      return res.status(400).json({ error: 'Base inválida. Use: porto, ptx ou pex.' });
-  if (!codigo) return res.status(400).json({ error: 'Parâmetro "codigo" obrigatório.' });
+  if (!codigo && !chave) return res.status(400).json({ error: 'Informe "codigo" (minuta) ou "chave" (CT-e).' });
 
   try {
     const token = await login(b);
-    const r = await fetch(`${b.url}/tracking/ocorrencias/minuta?codigo=${codigo}`, {
+    const url = chave ? `${b.url}/tracking/ocorrencias/cte?chave=${encodeURIComponent(chave)}` : `${b.url}/tracking/ocorrencias/minuta?codigo=${codigo}`;
+    const r = await fetch(url, {
       headers: { Authorization: `Bearer ${token}` }
     });
     const j = await r.json();
+    if (chave) {
+      const it = Array.isArray(j.data) ? j.data[0] : null;
+      const dados = it && Array.isArray(it.dados) ? it.dados : [];
+      const mi = dados.find(x => /minuta/i.test(String(x.tipo || '')) && x.numero);
+      j._minuta = mi ? String(mi.numero) : null;
+      if (!j._minuta) j.error = (it && it.message) || 'CT-e não encontrado nesta empresa.';
+    }
     return res.status(r.status).json(j);
   } catch (e) {
     return res.status(500).json({ error: e.message });
