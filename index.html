@@ -1386,6 +1386,21 @@
     const dt = `${pad(now.getDate())}/${pad(now.getMonth()+1)}/${now.getFullYear()} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
     document.getElementById('rodape').textContent = 'Atualizado em: ' + dt;
   })();
+
+  // Garante que a seção de entrega (foto, recebedor, documento) apareça mesmo que o navegador
+  // restaure o valor do select sem disparar o evento "change" (ocorria em alguns celulares)
+  setInterval(() => {
+    const sel = document.getElementById('ocorrencia');
+    const es  = document.getElementById('entrega-section');
+    if (!sel || !es) return;
+    const want = sel.value === '1';
+    if (want && es.style.display !== 'block') onOcorrenciaChange();
+    else if (!want && es.style.display === 'block') es.style.display = 'none';
+  }, 400);
+  ['change','input','blur'].forEach(ev => {
+    const sel = document.getElementById('ocorrencia');
+    if (sel) sel.addEventListener(ev, () => onOcorrenciaChange());
+  });
 </script>
 
 </body>
