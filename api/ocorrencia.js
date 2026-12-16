@@ -133,12 +133,13 @@ async function registrar(baseKey, b, token, minutaRaw, p) {
     if (!msgOf(res.json).includes('cliente')) break;
   }
 
-  // Erro que não é de cliente nem de "documento não localizado": tenta body mínimo (sem foto/recebedor)
+  // Erro que não é de cliente nem de "documento não localizado": repete o envio COMPLETO (nunca descarta foto/recebedor)
   if (!msgOf(res.json).includes('cliente') && !res.json._inner) {
-    await sleep(400);
-    const r2 = await safePost(apiUrl, mkBody(lastCliente, false), token);
-    if (r2.ok) return { ok: true, status: r2.status, json: { ...r2.json, _aviso: 'Registrado sem foto/recebedor.' }, cliente: lastCliente };
-    res = r2;
+    const primeiro = JSON.stringify(res.json).substring(0, 300);
+    await sleep(1200);
+    const r2 = await safePost(apiUrl, mkBody(lastCliente, true), token);
+    if (r2.ok) return { ok: true, status: r2.status, json: r2.json, cliente: lastCliente };
+    res = { ...r2, json: { ...r2.json, _erro_primeiro: primeiro } };
   }
 
   return {
