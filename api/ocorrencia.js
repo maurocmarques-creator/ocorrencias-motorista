@@ -111,7 +111,7 @@ async function registrar(baseKey, b, token, minutaRaw, p) {
   if (p.obs) evento.obs = p.obs;
   const eventoFull = { ...evento };
   if (p.nome_recebedor || p.doc_recebedor) {
-    eventoFull.recebedor = { nome: p.nome_recebedor || '' };
+    eventoFull.recebedor = { nome: String(p.nome_recebedor || '').substring(0, 30) };
     if (p.doc_recebedor)    eventoFull.recebedor.documento = p.doc_recebedor;
     if (p.grau_parentesco)  eventoFull.recebedor.grau = p.grau_parentesco;
   }
