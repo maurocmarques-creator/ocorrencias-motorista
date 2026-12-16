@@ -615,8 +615,24 @@
     err.style.display = 'none';
 
     if (!baseSel) return showErr(err, 'Selecione a empresa.');
-    const mn = document.getElementById('minuta').value.trim();
-    if (!mn) return showErr(err, 'Informe o número da minuta.');
+    let mn = document.getElementById('minuta').value.trim();
+    if (!mn) return showErr(err, 'Informe o número da minuta ou a chave do CT-e.');
+    const dig = mn.replace(/\D/g, '');
+    if (dig.length === 44) {            // chave do CT-e (44 dígitos) → descobre a minuta
+      const kb = CNPJ_BASE_MAP[dig.substring(6, 14)];
+      if (kb && kb !== baseSel) {
+        document.querySelectorAll('#section-minuta .radio-option').forEach(opt => {
+          if (opt.querySelector('input[value="' + kb + '"]')) selectBase(opt, kb);
+        });
+      }
+      try {
+        const rc = await fetch('/api/minuta?base=' + baseSel + '&chave=' + dig);
+        const jc = await parseResp(rc);
+        if (!jc._minuta) throw new Error(jc.error || 'CT-e não encontrado nesta empresa.');
+        mn = String(jc._minuta);
+        document.getElementById('minuta').value = mn;
+      } catch (e) { return showErr(err, e.message); }
+    }
 
     const btn = document.getElementById('btn-buscar');
     btn.innerHTML = '<span class="spinner"></span>Buscando...';
@@ -839,7 +855,7 @@
   let _dacteBase = null, _dacteMinuta = null, _dacteReader = null;
 
   async function abrirDacteScanner() {
-    _dacteBase = null; _dacteMinuta = null;
+    _dacteBase = null; window._dacteChave = null; _dacteMinuta = null;
     const modal = document.getElementById('dacte-modal');
     modal.style.display = 'flex';
     document.getElementById('dacte-scan-status').innerHTML = '⏳ Iniciando câmera...';
@@ -871,7 +887,7 @@
         if (fmt === ZXing.BarcodeFormat.QR_CODE && !_dacteBase) {
           const digits = raw.replace(/\D/g,'');
           const km = digits.match(/(\d{44})/);
-          if (km) _dacteBase = CNPJ_BASE_MAP[km[1].substring(6,14)] || null;
+          if (km) { _dacteBase = CNPJ_BASE_MAP[km[1].substring(6,14)] || null; window._dacteChave = km[1]; }
           if (_dacteBase && !window._dacteAutoClose) {
             window._dacteAutoClose = setTimeout(() => {
               if (_dacteBase && !_dacteMinuta) {
@@ -915,8 +931,9 @@
       '✅ ' + nomes[_dacteBase] + ' · Minuta ' + _dacteMinuta + '<br>Buscando em <strong><span id="dacte-cnt">3</span>s</strong>...';
     // Aplica na tela
     document.querySelectorAll('#section-minuta .radio-option').forEach(opt=>{
-      if(opt.querySelector('input[value="'+_dacteBase+'"]')) selectBase(opt,_dacteBase);
-    });
+      if(opt.querySelector('input[value="'+_dacteBase+'"]')) selectBase(opt, _dacteBase);
+      });
+      if (window._dacteChave) { document.getElementById('minuta').value = window._dacteChave; setTimeout(() => buscarMinuta(), 300); }
     document.getElementById('minuta').value = _dacteMinuta;
     let cnt = 3;
     window._dacteTimer = setInterval(()=>{
