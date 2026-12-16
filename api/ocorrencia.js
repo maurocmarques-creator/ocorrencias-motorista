@@ -174,10 +174,23 @@ export default async function handler(req, res) {
       return res.status(200).json({ dry: true, baseUsada: baseKey, found: chk.found, aviso, dump: JSON.stringify(chk.raw).substring(0, 1500) });
     }
 
+    // MODO COMPROVANTE (exceção temporária): se a minuta já tem baixa, anexa só o comprovante (código 105) e mantém a baixa
+    let modo = 'baixa';
+    if (p.modo_comprovante) {
+      const dados = (Array.isArray(chk.raw && chk.raw.data) && chk.raw.data[0] && Array.isArray(chk.raw.data[0].dados)) ? chk.raw.data[0].dados : [];
+      const jaEntregue = dados.some(d => /ENTREGA REALIZADA/i.test(String(d.descricao || '')));
+      if (jaEntregue) {
+        if (!p.foto_base64) return res.status(400).json({ error: 'Comprovante (foto) obrigatório para anexar.' });
+        modo = 'anexo';
+        p.codigo = 105; p.nome_recebedor = null; p.doc_recebedor = null; p.grau_parentesco = null;
+        p.obs = 'Comprovante anexado - baixa ja existente mantida';
+      }
+    }
+
     await sleep(350);
     const out = await registrar(baseKey, b, token, chk.raw, p);
     if (out.ok) {
-      return res.status(out.status).json({ ...out.json, _base: baseKey, _empresa: NOMES[baseKey], ...(aviso ? { _aviso: aviso } : {}) });
+      return res.status(out.status).json({ ...out.json, _modo: modo, _base: baseKey, _empresa: NOMES[baseKey], ...(aviso ? { _aviso: aviso } : {}) });
     }
 
     // Falhou: minuta não localizada na empresa escolhida (NÃO troca de empresa: números de minuta se repetem entre empresas)
