@@ -1443,24 +1443,39 @@
       const reader = new ZXing.MultiFormatReader();
       reader.setHints(hints);
       let chave = null; const lidos = [];
+      const W = img.width, Hh = img.height;
+      // Recortes: foto inteira, faixas verticais e horizontais, quadrantes
+      const regs = [[0, 0, 1, 1]];
+      for (let p = 0; p <= 0.7; p += 0.1) { regs.push([p, 0, 0.3, 1]); regs.push([0, p, 1, 0.3]); }
+      for (const [x, y] of [[0, 0], [0.5, 0], [0, 0.5], [0.5, 0.5], [0.25, 0.25]]) regs.push([x, y, 0.5, 0.5]);
+      const tryCrop = (rx, ry, rw, rh, scale, rot) => {
+        const sx = Math.round(rx * W), sy = Math.round(ry * Hh), sw = Math.round(rw * W), sh = Math.round(rh * Hh);
+        let w = Math.round(sw * scale), h = Math.round(sh * scale);
+        const k = Math.min(1, 2400 / Math.max(w, h)); w = Math.round(w * k); h = Math.round(h * k);
+        const cv = document.createElement('canvas');
+        if (rot % 180 === 0) { cv.width = w; cv.height = h; } else { cv.width = h; cv.height = w; }
+        const cx = cv.getContext('2d');
+        cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height);
+        cx.translate(cv.width / 2, cv.height / 2); cx.rotate(rot * Math.PI / 180);
+        cx.drawImage(img, sx, sy, sw, sh, -w / 2, -h / 2, w, h);
+        try {
+          const bmp = new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(new ZXing.HTMLCanvasElementLuminanceSource(cv)));
+          const r = reader.decode(bmp);
+          const txt = r.getText(); lidos.push(txt.substring(0, 30));
+          const m = txt.replace(/\D/g, '').match(/(\d{44})/);
+          return m ? m[1] : null;
+        } catch (_) { return null; }
+      };
       outer:
-      for (const maxSide of [2000, 1300, 900]) {
-        for (const rot of [0, 90, 270, 180]) {
-          const sc = Math.min(1, maxSide / Math.max(img.width, img.height));
-          const w = Math.round(img.width * sc), hh = Math.round(img.height * sc);
-          const cv = document.createElement('canvas');
-          if (rot % 180 === 0) { cv.width = w; cv.height = hh; } else { cv.width = hh; cv.height = w; }
-          const cx = cv.getContext('2d');
-          cx.translate(cv.width / 2, cv.height / 2); cx.rotate(rot * Math.PI / 180);
-          cx.drawImage(img, -w / 2, -hh / 2, w, hh);
-          try {
-            const bmp = new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(new ZXing.HTMLCanvasElementLuminanceSource(cv)));
-            const r = reader.decode(bmp);
-            const txt = r.getText(); lidos.push(txt.substring(0, 30));
-            const m = txt.replace(/\D/g, '').match(/(\d{44})/);
-            if (m) { chave = m[1]; break outer; }
-          } catch (_) { /* nada nesta rotação/escala */ }
+      for (const scale of [1, 2, 3]) {
+        for (const [rx, ry, rw, rh] of regs) {
+          for (const rot of [0, 90]) {
+            chave = tryCrop(rx, ry, rw, rh, scale, rot);
+            if (chave) break outer;
+          }
         }
+        await new Promise(r => setTimeout(r, 0));
+        show('⏳ Lendo a foto... (' + scale + '/3)');
       }
       URL.revokeObjectURL(url);
       if (!chave) {
