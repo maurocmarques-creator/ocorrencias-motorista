@@ -1426,6 +1426,46 @@
     if (sel) sel.addEventListener(ev, () => onOcorrenciaChange());
   });
 
+  // Localiza regiões com muitas listras paralelas (código de barras) pela textura da imagem
+  function acharBarras(img) {
+    const MAX = 900, sc = Math.min(1, MAX / Math.max(img.width, img.height));
+    const w = Math.round(img.width * sc), h = Math.round(img.height * sc);
+    const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    const cx = cv.getContext('2d'); cx.drawImage(img, 0, 0, w, h);
+    const d = cx.getImageData(0, 0, w, h).data;
+    const g = new Float32Array(w * h);
+    for (let i = 0; i < w * h; i++) g[i] = 0.299 * d[i*4] + 0.587 * d[i*4+1] + 0.114 * d[i*4+2];
+    const C = 6, cw = Math.ceil(w / C), ch = Math.ceil(h / C);
+    const hz = new Float32Array(cw * ch), vt = new Float32Array(cw * ch);
+    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+      const gx = Math.abs(g[y*w+x+1] - g[y*w+x-1]), gy = Math.abs(g[(y+1)*w+x] - g[(y-1)*w+x]);
+      const ci = Math.floor(y / C) * cw + Math.floor(x / C);
+      hz[ci] += gy - gx; vt[ci] += gx - gy;
+    }
+    const out = [];
+    for (const [arr, orient] of [[hz, 'H'], [vt, 'V']]) {
+      let mx = 0; for (let i = 0; i < arr.length; i++) if (arr[i] > mx) mx = arr[i];
+      if (mx <= 0) continue;
+      const on = new Uint8Array(arr.length); for (let i = 0; i < arr.length; i++) on[i] = arr[i] > mx * 0.30 ? 1 : 0;
+      const seen = new Uint8Array(arr.length);
+      for (let s0 = 0; s0 < arr.length; s0++) {
+        if (!on[s0] || seen[s0]) continue;
+        const st = [s0]; seen[s0] = 1; let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1, score = 0, n = 0;
+        while (st.length) {
+          const c = st.pop(), cx_ = c % cw, cy_ = (c / cw) | 0;
+          x0 = Math.min(x0, cx_); x1 = Math.max(x1, cx_); y0 = Math.min(y0, cy_); y1 = Math.max(y1, cy_); score += arr[c]; n++;
+          for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+            const nx = cx_ + dx, ny = cy_ + dy;
+            if (nx < 0 || ny < 0 || nx >= cw || ny >= ch) continue;
+            const ni = ny * cw + nx; if (on[ni] && !seen[ni]) { seen[ni] = 1; st.push(ni); }
+          }
+        }
+        if (n >= 6) out.push({ orient, score, x: x0 * C / sc, y: y0 * C / sc, w: (x1 - x0 + 1) * C / sc, h: (y1 - y0 + 1) * C / sc });
+      }
+    }
+    return out.sort((a, b) => b.score - a.score).slice(0, 4);
+  }
+
   // ── Ler DACTE a partir de uma foto (código de barras da chave ou QR Code) ──
   async function lerDacteDeFoto(inp) {
     const file = inp.files && inp.files[0];
@@ -1443,6 +1483,34 @@
       const reader = new ZXing.MultiFormatReader();
       reader.setHints(hints);
       let chave = null; const lidos = [];
+      // Etapa 1: localiza o código de barras na foto e lê só a região
+      for (const bx of acharBarras(img)) {
+        if (chave) break;
+        const horiz = bx.orient === 'H';   // listras horizontais => o código corre na vertical
+        for (const padF of [0, 0.15, 0.4]) {
+          if (chave) break;
+          const pAc = (horiz ? bx.w : bx.h) * padF, pAl = (horiz ? bx.h : bx.w) * 0.03;
+          const sx = Math.max(0, bx.x - (horiz ? pAc : pAl)), sy = Math.max(0, bx.y - (horiz ? pAl : pAc));
+          const sw = Math.min(img.width - sx, bx.w + 2 * (horiz ? pAc : pAl)), sh = Math.min(img.height - sy, bx.h + 2 * (horiz ? pAl : pAc));
+          for (const scale of [1, 1.5, 2.5]) {
+            if (chave) break;
+            for (const rot of (horiz ? [90, 270] : [0, 180])) {
+              const wv = Math.round(sw * scale), hv = Math.round(sh * scale);
+              const cv2 = document.createElement('canvas');
+              if (rot % 180 === 0) { cv2.width = wv; cv2.height = hv; } else { cv2.width = hv; cv2.height = wv; }
+              const c2 = cv2.getContext('2d'); c2.fillStyle = '#fff'; c2.fillRect(0, 0, cv2.width, cv2.height);
+              c2.translate(cv2.width / 2, cv2.height / 2); c2.rotate(rot * Math.PI / 180);
+              c2.drawImage(img, sx, sy, sw, sh, -wv / 2, -hv / 2, wv, hv);
+              try {
+                const txt = reader.decode(new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(new ZXing.HTMLCanvasElementLuminanceSource(cv2)))).getText();
+                lidos.push(txt.substring(0, 30));
+                const mm = txt.replace(/\D/g, '').match(/(\d{44})/);
+                if (mm) { chave = mm[1]; break; }
+              } catch (_) { /* tenta o próximo */ }
+            }
+          }
+        }
+      }
       const W = img.width, Hh = img.height;
       // Recortes: foto inteira, faixas verticais e horizontais, quadrantes
       const regs = [[0, 0, 1, 1]];
@@ -1467,7 +1535,7 @@
         } catch (_) { return null; }
       };
       outer:
-      for (const scale of [1, 2, 3]) {
+      if (!chave) for (const scale of [1, 2, 3]) {
         for (const [rx, ry, rw, rh] of regs) {
           for (const rot of [0, 90]) {
             chave = tryCrop(rx, ry, rw, rh, scale, rot);
