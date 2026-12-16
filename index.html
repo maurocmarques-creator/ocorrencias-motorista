@@ -663,9 +663,8 @@
         const desc = (d.descricao || '').toUpperCase();
         return desc.includes('ENTREGA REALIZADA');
       });
-      if (jaEntregue) {
-        throw new Error('Minuta já finalizada — Entrega Realizada já registrada. Não é possível registrar novamente.');
-      }
+      window._jaBaixada = !!jaEntregue;
+      if (jaEntregue && !MODO_COMPROVANTE) { throw new Error('Minuta já finalizada — Entrega Realizada já registrada. Não é possível registrar novamente.'); }
 
       const ev = dadosArr.find(d => d.razao_destinatario) || dadosArr[0] || {};
 
@@ -794,6 +793,7 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          modo_comprovante: MODO_COMPROVANTE,
           base:          baseSel,
           minuta:        parseInt(minuta),
           cnpj:          cnpjDest,
@@ -823,6 +823,7 @@
 
       document.getElementById('success-detail').innerHTML = `
         <p><strong>Empresa:</strong> ${j._empresa || nomeBase}</p>
+        ${j._modo === 'anexo' ? '<p style="color:#1565c0">📎 A baixa já existia — apenas o comprovante foi anexado.</p>' : ''}
         ${j._aviso ? `<p style="color:#b45309">⚠️ ${j._aviso}</p>` : ''}
         <p><strong>Minuta:</strong> ${minuta}</p>
         <p><strong>Ocorrência:</strong> ${ocNome}</p>
@@ -843,6 +844,8 @@
 
   // ── Reiniciar ──────────────────────────────────────────
   // ── DACTE Scanner ──────────────────────────────────────
+  // MODO COMPROVANTE (exceção temporária). Para voltar ao comportamento normal: false
+  const MODO_COMPROVANTE = true;
   const CNPJ_BASE_MAP = { '22725000': 'porto', '65376553': 'pex', '66511556': 'ptx' };
   function _loadScript(src) {
     return new Promise((res, rej) => {
@@ -940,7 +943,7 @@
     document.querySelectorAll('#section-minuta .radio-option').forEach(opt=>{
       if(opt.querySelector('input[value="'+_dacteBase+'"]')) selectBase(opt, _dacteBase);
       });
-      if (window._dacteChave) { document.getElementById('minuta').value = window._dacteChave; setTimeout(() => buscarMinuta(), 300); }
+      if (window._dacteChave) { document.getElementById('minuta').value = window._dacteChave; setTimeout(() => buscarMinuta().then(preencherModoComprovante), 300); }
     document.getElementById('minuta').value = _dacteMinuta;
     let cnt = 3;
     window._dacteTimer = setInterval(()=>{
@@ -1483,6 +1486,27 @@
     document.getElementById('foto-badge').style.display = 'inline-block';
   }
 
+  // MODO COMPROVANTE: pré-preenche Entrega Realizada / doc 0000 / recebedor padrão após achar a minuta
+  async function preencherModoComprovante() {
+    if (!MODO_COMPROVANTE) return;
+    const st2 = document.getElementById('step2');
+    if (!st2 || !st2.classList.contains('active')) return;
+    const sel = document.getElementById('ocorrencia');
+    sel.value = '1'; onOcorrenciaChange();
+    document.getElementById('doc-recebedor').value = '0000';
+    document.getElementById('nome-recebedor').value = 'Comprovante capturado, verificar imagem';
+    const info = document.getElementById('minuta-info');
+    if (info) {
+      const old = document.getElementById('aviso-modo'); if (old) old.remove();
+      const d = document.createElement('div'); d.id = 'aviso-modo';
+      d.style.cssText = 'margin-top:10px;padding:10px;border-radius:8px;font-size:13px;background:' + (window._jaBaixada ? '#fff3e0;color:#8a4b00' : '#e3f2fd;color:#0d47a1');
+      d.innerHTML = window._jaBaixada
+        ? '⚠️ Esta minuta <b>já tem baixa</b>. Ao registrar, será anexado <b>apenas o comprovante</b> e a baixa existente será mantida.'
+        : '📎 Modo comprovante: <b>Entrega Realizada</b>, documento 0000, recebedor "Comprovante capturado, verificar imagem".';
+      info.appendChild(d);
+    }
+  }
+
   // ── Ler DACTE a partir de uma foto (código de barras da chave ou QR Code) ──
   async function lerDacteDeFoto(inp) {
     const file = inp.files && inp.files[0];
@@ -1576,6 +1600,7 @@
       show('✅ Chave lida — foto guardada como comprovante. Buscando minuta...', true);
       inp.value = '';
       await buscarMinuta();
+      await preencherModoComprovante();
     } catch (e) {
       show('❌ ' + e.message, false);
     }
