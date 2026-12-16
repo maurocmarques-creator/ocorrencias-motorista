@@ -1532,7 +1532,7 @@
       if (window._previsaoHora) document.getElementById('hora-entrega').value = String(window._previsaoHora).substring(0, 5);
     }
     document.getElementById('doc-recebedor').value = '0000';
-    document.getElementById('nome-recebedor').value = 'Comprovante capturado, verificar imagem';
+    document.getElementById('nome-recebedor').value = 'Comprovante, verificar imagem';
     const info = document.getElementById('minuta-info');
     if (info) {
       const old = document.getElementById('aviso-modo'); if (old) old.remove();
@@ -1540,7 +1540,7 @@
       d.style.cssText = 'margin-top:10px;padding:10px;border-radius:8px;font-size:13px;background:' + (window._jaBaixada ? '#fff3e0;color:#8a4b00' : '#e3f2fd;color:#0d47a1');
       d.innerHTML = window._jaBaixada
         ? '⚠️ Esta minuta <b>já tem baixa</b>. Ao registrar, será anexado <b>apenas o comprovante</b> e a baixa existente será mantida.'
-        : '📎 Modo comprovante: <b>Entrega Realizada</b>, documento 0000, recebedor "Comprovante capturado, verificar imagem".';
+        : '📎 Modo comprovante: <b>Entrega Realizada</b>, documento 0000, recebedor "Comprovante, verificar imagem".';
       info.appendChild(d);
     }
   }
