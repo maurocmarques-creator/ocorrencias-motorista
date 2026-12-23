@@ -743,35 +743,33 @@
   function onFotoChange() {
     const file = document.getElementById('foto-input').files[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = e => {
-      const dataUrl = e.target.result;
-      // Comprimir imagem via canvas (máx 1200px, JPEG 80%)
-      const img = new Image();
-      img.onload = () => {
-        const MAX = 1200;
-        let w = img.width, h = img.height;
-        if (w > MAX || h > MAX) {
-          if (w > h) { h = Math.round(h * MAX / w); w = MAX; }
-          else       { w = Math.round(w * MAX / h); h = MAX; }
-        }
-        const cv = document.createElement('canvas');
-        cv.width = w; cv.height = h;
-        cv.getContext('2d').drawImage(img, 0, 0, w, h);
-        const compressed = cv.toDataURL('image/jpeg', 0.80);
-        fotoB64 = compressed.split(',')[1];
-        fotoNome = `foto_comprovante_${Date.now()}.jpg`;
-        // Preview
-        const prev = document.getElementById('foto-preview');
-        prev.src = compressed;
-        prev.style.display = 'block';
-        document.getElementById('foto-icon').style.display = 'none';
-        document.getElementById('foto-txt').style.display = 'none';
-        document.getElementById('foto-badge').style.display = 'inline-block';
-      };
-      img.src = dataUrl;
+    // Usa URL do arquivo (sem base64 intermediário) e libera memória logo após; qualidade melhor (1600px, JPEG 85%)
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const MAX = 1600;
+      let w = img.width, h = img.height;
+      if (w > MAX || h > MAX) {
+        if (w > h) { h = Math.round(h * MAX / w); w = MAX; }
+        else       { w = Math.round(w * MAX / h); h = MAX; }
+      }
+      const cv = document.createElement('canvas');
+      cv.width = w; cv.height = h;
+      cv.getContext('2d').drawImage(img, 0, 0, w, h);
+      const compressed = cv.toDataURL('image/jpeg', 0.85);
+      cv.width = cv.height = 0;
+      URL.revokeObjectURL(url);
+      fotoB64 = compressed.split(',')[1];
+      fotoNome = `foto_comprovante_${Date.now()}.jpg`;
+      const prev = document.getElementById('foto-preview');
+      prev.src = compressed;
+      prev.style.display = 'block';
+      document.getElementById('foto-icon').style.display = 'none';
+      document.getElementById('foto-txt').style.display = 'none';
+      document.getElementById('foto-badge').style.display = 'inline-block';
     };
-    reader.readAsDataURL(file);
+    img.onerror = () => { URL.revokeObjectURL(url); alert('Não consegui abrir a foto. Tente novamente.'); };
+    img.src = url;
   }
   function resetFoto() {
     document.getElementById('foto-input').value = '';
@@ -1505,12 +1503,13 @@
 
   // Usa a foto do DACTE (galeria ou quadro da câmera) como comprovante da ocorrência
   function setFotoComprovante(source, sw, sh) {
-    const MAX = 1200;
+    const MAX = 1600;
     let w = sw, h = sh;
     if (w > MAX || h > MAX) { if (w > h) { h = Math.round(h * MAX / w); w = MAX; } else { w = Math.round(w * MAX / h); h = MAX; } }
     const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
     cv.getContext('2d').drawImage(source, 0, 0, w, h);
-    const compressed = cv.toDataURL('image/jpeg', 0.80);
+    const compressed = cv.toDataURL('image/jpeg', 0.85);
+    cv.width = cv.height = 0;
     fotoB64 = compressed.split(',')[1];
     fotoNome = `foto_comprovante_${Date.now()}.jpg`;
     const prev = document.getElementById('foto-preview');
@@ -1585,7 +1584,7 @@
                 lidos.push(txt.substring(0, 30));
                 const mm = txt.replace(/\D/g, '').match(/(\d{44})/);
                 if (mm) { chave = mm[1]; break; }
-              } catch (_) { /* tenta o próximo */ }
+              } catch (_) { /* tenta o próximo */ } finally { cv2.width = cv2.height = 0; }
             }
           }
         }
@@ -1611,7 +1610,7 @@
           const txt = r.getText(); lidos.push(txt.substring(0, 30));
           const m = txt.replace(/\D/g, '').match(/(\d{44})/);
           return m ? m[1] : null;
-        } catch (_) { return null; }
+        } catch (_) { return null; } finally { cv.width = cv.height = 0; }
       };
       outer:
       if (!chave) for (const scale of [1, 2, 3]) {
@@ -1733,7 +1732,7 @@
         const t = reader.decode(new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(new ZXing.HTMLCanvasElementLuminanceSource(cv)))).getText();
         const m = t.replace(/\D/g, '').match(/(\d{44})/);
         return m ? m[1] : null;
-      } catch (_) { return null; }
+      } catch (_) { return null; } finally { cv.width = cv.height = 0; }
     };
     const draw = (sx, sy, sw, sh, scale, rot) => {
       let w = Math.round(sw * scale), h = Math.round(sh * scale);
@@ -1803,11 +1802,11 @@
       }
 
       // foto comprimida (máx 1200px, JPEG 80%)
-      const MAX = 1200; let w = img.width, h = img.height;
+      const MAX = 1600; let w = img.width, h = img.height;
       if (w > MAX || h > MAX) { if (w > h) { h = Math.round(h * MAX / w); w = MAX; } else { w = Math.round(w * MAX / h); h = MAX; } }
       const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
       cv.getContext('2d').drawImage(img, 0, 0, w, h);
-      const fotoB64 = cv.toDataURL('image/jpeg', 0.80).split(',')[1];
+      const fotoB64 = cv.toDataURL('image/jpeg', 0.85).split(',')[1]; cv.width = cv.height = 0;
 
       it.msg = rotulo + 'registrando...'; impRender();
       await _impSleep(500);
