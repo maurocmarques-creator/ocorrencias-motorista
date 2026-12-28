@@ -1667,7 +1667,7 @@
         { const cm = document.getElementById('cte-manual'); if (cm) { cm.style.display = 'block'; setTimeout(() => { try { document.getElementById('cte-num').focus(); cm.scrollIntoView({ block: 'center' }); } catch (_) {} }, 300); } }
         return;
       }
-      base = CNPJ_BASE_MAP[chave.substring(6, 14)];
+      const base = CNPJ_BASE_MAP[chave.substring(6, 14)];
       if (!base) return show('❌ Chave lida (' + chave.substring(0, 20) + '…), mas o CNPJ não é de nenhuma das 3 empresas.', false);
       document.querySelectorAll('#section-minuta .radio-option').forEach(opt => {
         if (opt.querySelector('input[value="' + base + '"]')) selectBase(opt, base);
@@ -1855,7 +1855,7 @@
       chave = await decodificarChave(img);
       if (!chave) { it.estado = 'erro'; it.msg = 'Não consegui ler o código de barras / QR Code desta imagem.'; return; }
       if (IMP.vistas.has(chave)) { it.estado = 'dup'; it.msg = 'Mesmo CT-e de outra imagem do lote (ignorada).'; return; }
-      const base = CNPJ_BASE_MAP[chave.substring(6, 14)];
+      base = CNPJ_BASE_MAP[chave.substring(6, 14)];
       if (!base) { it.estado = 'erro'; it.msg = 'CNPJ da chave não é de nenhuma das 3 empresas.'; return; }
 
       const jc = await parseResp(await fetch('/api/minuta?base=' + base + '&chave=' + chave));
