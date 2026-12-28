@@ -45,9 +45,9 @@ export default async function handler(req, res) {
       if (!(am > 0 && ac > 0)) { const d = ANC[base]; if (d) { am = d[0]; ac = d[1]; } }
       if (!(am > 0 && ac > 0)) return res.status(404).json({ error: 'Sem referência para esta empresa. Faça uma baixa pela chave/minuta uma vez para calibrar.' });
       const sleepMs = ms => new Promise(r => setTimeout(r, ms));
-      const visto = new Set(); let g = am + (T - ac); let reqs = 0; let lo = null, hi = null, best = null;
+      const visto = new Set(); let g = am + (T - ac); let reqs = 0; let lo = null, hi = null, best = null; const k0 = parseInt(req.query.cont_k) || 0; let kEnd = k0; if (req.query.cont_best) best = [parseInt(req.query.cont_best), 0];
       const t0 = Date.now(); let dir = (T >= ac ? 1 : -1);
-      for (let it = 0; it < 4 && g > 0 && Date.now() - t0 < 7500; it++) {
+      for (let it = 0; !req.query.cont_best && it < 4 && g > 0 && Date.now() - t0 < 7500; it++) {
         const ini = Math.max(1, g - 20), fim = g + 20, lote = [];
         for (let m = ini; m <= fim; m++) if (!visto.has(m)) { visto.add(m); lote.push(m); }
         if (!lote.length) { g += dir * 41; continue; }
@@ -76,7 +76,8 @@ export default async function handler(req, res) {
       }
       // Fase 2: a numeração é embaralhada localmente; varre em volta do vizinho mais próximo, em lotes alternados
       if (best) {
-        for (let k = 0; k <= 12 && Date.now() - t0 < 8500; k++) {
+        for (let k = k0; k < k0 + 14 && Date.now() - t0 < 8000; k++) {
+          kEnd = k + 1;
           const cen = best[0] + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 41;
           const lote = [];
           for (let m = Math.max(1, cen - 20); m <= cen + 20; m++) if (!visto.has(m)) { visto.add(m); lote.push(m); }
@@ -91,6 +92,7 @@ export default async function handler(req, res) {
           }
         }
       }
+      if (best && kEnd < 90) return res.status(200).json({ _continuar: true, _best: best[0], _k: kEnd, _passos: reqs });
       return res.status(404).json({ error: 'CT-e ' + T + ' não encontrado nesta empresa. Confira o número e a empresa.', _passos: reqs });
     }
     const url = chave ? `${b.url}/tracking/ocorrencias/cte?chave=${encodeURIComponent(chave)}` : `${b.url}/tracking/ocorrencias/minuta?codigo=${codigo}`;
