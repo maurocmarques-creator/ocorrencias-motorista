@@ -1564,8 +1564,12 @@
     try {
       let q = '/api/minuta?base=' + baseSel + '&cte=' + n;
       try { const a = JSON.parse(localStorage.getItem('cteAnc_' + baseSel) || 'null'); if (a && a.m && a.c) q += '&ref_min=' + a.m + '&ref_cte=' + a.c; } catch (_) {}
-      const j = await parseResp(await fetch(q));
-      if (!j._minuta) throw new Error(j.error || 'CT-e não encontrado nesta empresa.');
+      let j = await parseResp(await fetch(q));
+      for (let rd = 0; j._continuar && rd < 12; rd++) {   // varredura em rodadas
+        btn.textContent = '...' + (rd + 1);
+        j = await parseResp(await fetch(q + '&cont_best=' + j._best + '&cont_k=' + j._k));
+      }
+      if (!j._minuta) throw new Error(j.error || 'CT-e não encontrado nesta empresa. Confira o número e a empresa.');
       document.getElementById('minuta').value = j._minuta;
       await buscarMinuta();
     } catch (e) { showErr(err, e.message); }
