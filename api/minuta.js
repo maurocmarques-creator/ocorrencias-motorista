@@ -33,28 +33,40 @@ export default async function handler(req, res) {
   const { base, codigo, chave, cte, serie } = req.query;
   const b = BASES[base];
   if (!b)      return res.status(400).json({ error: 'Base inválida. Use: porto, ptx ou pex.' });
-  if (!codigo && !chave && !cte && !req.query.probe) return res.status(400).json({ error: 'Informe "codigo" (minuta) ou "chave" (CT-e).' });
+  if (!codigo && !chave && !cte) return res.status(400).json({ error: 'Informe "codigo" (minuta) ou "chave" (CT-e).' });
 
   try {
     const token = await login(b);
-    if (req.query.probe && /^\/tracking\//.test(req.query.probe)) {
-      const pr = await fetch(b.url + req.query.probe, { headers: { Authorization: 'Bearer ' + token } });
-      return res.status(200).json({ status: pr.status, body: (await pr.text()).substring(0, 700) });
-    }
     if (cte) {
-      const n = String(cte).replace(/\D/g, ''), sr = String(serie || '1').replace(/\D/g, '') || '1';
-      const tent = [];
-      const variantes = ['numero=' + n + '&serie=' + sr, 'numero=' + n, 'cte=' + n + '&serie=' + sr, 'cte=' + n, 'nr_cte=' + n, 'numero_cte=' + n + '&serie=' + sr];
-      for (const q of variantes) {
-        const rr = await fetch(b.url + '/tracking/ocorrencias/cte?' + q, { headers: { Authorization: 'Bearer ' + token } });
-        const txt = await rr.text(); let jj = {}; try { jj = JSON.parse(txt); } catch (_) {}
-        const it = Array.isArray(jj.data) ? jj.data[0] : null;
-        const dd = it && Array.isArray(it.dados) ? it.dados : [];
-        const mi = dd.find(x => /minuta/i.test(String(x.tipo || '')) && x.numero);
-        tent.push(q + ' -> ' + rr.status + (mi ? ' OK' : ' ' + txt.substring(0, 80)));
-        if (mi) { jj._minuta = String(mi.numero); jj._via = q; return res.status(200).json(jj); }
+      // Busca pelo número curto do CT-e: os números de minuta e de CT-e andam juntos; estima a minuta e confere em lotes
+      const T = parseInt(String(cte).replace(/\D/g, ''));
+      const ANC = { porto: [318236, 44229], ptx: [7880, 7548] };
+      let am = parseInt(req.query.ref_min), ac = parseInt(req.query.ref_cte);
+      if (!(am > 0 && ac > 0)) { const d = ANC[base]; if (d) { am = d[0]; ac = d[1]; } }
+      if (!(am > 0 && ac > 0)) return res.status(404).json({ error: 'Sem referência para esta empresa. Faça uma baixa pela chave/minuta uma vez para calibrar.' });
+      const sleepMs = ms => new Promise(r => setTimeout(r, ms));
+      const visto = new Set(); let g = am + (T - ac); let reqs = 0;
+      for (let it = 0; it < 6 && g > 0; it++) {
+        const ini = Math.max(1, g - 20), fim = g + 20, lote = [];
+        for (let m = ini; m <= fim; m++) if (!visto.has(m)) { visto.add(m); lote.push(m); }
+        if (!lote.length) { g += 41; continue; }
+        if (reqs++) await sleepMs(450);
+        const rr = await fetch(b.url + '/tracking/ocorrencias/minuta?codigo=' + lote.join(','), { headers: { Authorization: 'Bearer ' + token } });
+        const jj = await rr.json().catch(() => ({}));
+        const pares = [];
+        for (const itm of (Array.isArray(jj.data) ? jj.data : [])) {
+          const dd = Array.isArray(itm.dados) ? itm.dados : [];
+          const cn = (dd.find(x => x.cte_numero) || {}).cte_numero;
+          if (cn) pares.push([parseInt(itm.documento), parseInt(String(cn).split('-')[0]), String(cn)]);
+        }
+        const hit = pares.find(p => p[1] === T);
+        if (hit) return res.status(200).json({ _minuta: String(hit[0]), _cte: hit[2], _passos: reqs });
+        if (pares.length) {
+          pares.sort((x, y) => Math.abs(x[1] - T) - Math.abs(y[1] - T));
+          g = pares[0][0] + (T - pares[0][1]);
+        } else { g += (T >= ac ? 41 : -41); }
       }
-      return res.status(404).json({ error: 'CT-e ' + n + ' não encontrado nesta empresa.', _tentativas: tent });
+      return res.status(404).json({ error: 'CT-e ' + T + ' não encontrado nesta empresa. Confira o número e a empresa.', _passos: reqs });
     }
     const url = chave ? `${b.url}/tracking/ocorrencias/cte?chave=${encodeURIComponent(chave)}` : `${b.url}/tracking/ocorrencias/minuta?codigo=${codigo}`;
     const r = await fetch(url, {
