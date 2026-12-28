@@ -306,8 +306,11 @@
       <b>previsão de entrega às 16:00</b>, anexando a imagem como comprovante.
       Se a minuta <b>já tiver baixa</b>, apenas o comprovante é anexado e a baixa existente é mantida.
     </p>
-    <input type="file" id="imp-input" multiple accept="image/*,.zip,application/zip,application/x-zip-compressed" style="display:none" onchange="impCarregar(this)">
-    <button class="btn btn-primary" style="background:#2e7d32" onclick="document.getElementById('imp-input').click()">📁 Importar imagens / ZIP</button>
+    <input type="file" id="imp-input" multiple accept="image/*" style="display:none" onchange="impCarregar(this)">
+    <input type="file" id="imp-input-zip" accept=".zip,application/zip,application/x-zip-compressed,application/octet-stream" style="display:none" onchange="impCarregar(this)">
+    <button class="btn btn-primary" style="background:#2e7d32" onclick="document.getElementById('imp-input').click()">🖼️ Escolher várias imagens</button>
+    <button class="btn btn-primary" style="background:#1565c0;margin-top:8px" onclick="document.getElementById('imp-input-zip').click()">🗜️ Importar arquivo ZIP</button>
+    <div style="font-size:12px;color:#777;margin-top:6px">Na galeria, toque e segure uma foto e marque as demais para selecionar várias. Pode adicionar mais fotos depois: a lista vai acumulando.</div>
     <div id="imp-resumo" style="margin:12px 0 4px;font-size:13px;color:#333"></div>
     <div id="imp-lista" style="margin:8px 0"></div>
     <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin:10px 0">
