@@ -1664,7 +1664,7 @@
         { const cm = document.getElementById('cte-manual'); if (cm) { cm.style.display = 'block'; setTimeout(() => { try { document.getElementById('cte-num').focus(); cm.scrollIntoView({ block: 'center' }); } catch (_) {} }, 300); } }
         return;
       }
-      const base = CNPJ_BASE_MAP[chave.substring(6, 14)];
+      base = CNPJ_BASE_MAP[chave.substring(6, 14)];
       if (!base) return show('❌ Chave lida (' + chave.substring(0, 20) + '…), mas o CNPJ não é de nenhuma das 3 empresas.', false);
       document.querySelectorAll('#section-minuta .radio-option').forEach(opt => {
         if (opt.querySelector('input[value="' + base + '"]')) selectBase(opt, base);
@@ -1727,6 +1727,41 @@
     impRender();
   }
 
+  function impFormManual(it, i) {
+    const mb = it.mb || 'porto';
+    const op = (v, t) => '<option value="' + v + '"' + (mb === v ? ' selected' : '') + '>' + t + '</option>';
+    return '<div style="margin-top:8px;padding:8px;border:1px solid #e65100;border-radius:8px;background:#fff8f1">' +
+      '<div style="font-size:12px;color:#e65100;font-weight:bold;margin-bottom:6px">Informe a empresa e o nº do CT-e para seguir com a baixa</div>' +
+      '<select style="width:100%;padding:10px;border:1px solid #ccc;border-radius:8px;font-size:15px;margin-bottom:6px" onchange="IMP.itens[' + i + '].mb=this.value">' +
+      op('porto', 'Az Portoex') + op('ptx', 'PTX Transporte') + op('pex', 'Pex Logística') + '</select>' +
+      '<div style="display:flex;gap:6px"><input type="tel" inputmode="numeric" placeholder="Nº do CT-e (ex.: 44229)" value="' + (it.mc || '') + '" oninput="IMP.itens[' + i + '].mc=this.value" style="flex:1;min-width:0;padding:10px;border:1px solid #ccc;border-radius:8px;font-size:15px">' +
+      '<button class="btn btn-primary" style="width:auto;margin:0;padding:0 12px" onclick="impManual(' + i + ')">Buscar e baixar</button></div></div>';
+  }
+
+  async function impManual(i) {
+    const it = IMP.itens[i];
+    if (!it || IMP.rodando) return;
+    const base = it.mb || 'porto';
+    const n = String(it.mc || '').replace(/\D/g, '');
+    if (!n) { alert('Digite o número do CT-e.'); return; }
+    IMP.rodando = true; it.estado = 'processando'; it.msg = 'Procurando o CT-e ' + n + '...'; impRender();
+    try {
+      let q = '/api/minuta?base=' + base + '&cte=' + n;
+      try { const a = JSON.parse(localStorage.getItem('cteAnc_' + base) || 'null'); if (a && a.m && a.c) q += '&ref_min=' + a.m + '&ref_cte=' + a.c; } catch (_) {}
+      let j = await parseResp(await fetch(q));
+      for (let rd = 0; j._continuar && rd < 12; rd++) {
+        it.msg = 'Procurando o CT-e ' + n + '... (rodada ' + (rd + 2) + ')'; impRender();
+        j = await parseResp(await fetch(q + '&cont_best=' + j._best + '&cont_k=' + j._k));
+      }
+      if (!j._minuta) { it.estado = 'erro'; it.msg = IMP_NOMES[base] + ': ' + (j.error || 'CT-e não encontrado.'); return; }
+      const simular = document.getElementById('imp-simular').checked;
+      if (!simular && !confirm('CT-e ' + n + ' → minuta ' + j._minuta + ' (' + IMP_NOMES[base] + ').\nRegistrar a baixa agora?')) { it.estado = 'erro'; it.msg = 'Cancelado. Minuta localizada: ' + j._minuta + '.'; return; }
+      it.man = { base, minuta: String(j._minuta) };
+      await impProcessar(it, simular);
+    } catch (e) { it.estado = 'erro'; it.msg = e.message; }
+    finally { IMP.rodando = false; impRender(); }
+  }
+
   function impUrl(it) { return it.url || (it.url = URL.createObjectURL(it.blob)); }
   async function impBaixarErros() {
     const er = IMP.itens.filter(i => i.estado === 'erro' && i.blob);
@@ -1746,7 +1781,7 @@
       '<div style="display:flex;gap:8px;padding:8px 6px;border-bottom:1px solid #eee;font-size:13px;align-items:flex-start">' +
       '<span style="font-size:16px">' + (icone[it.estado] || '•') + '</span>' +
       '<div style="flex:1;min-width:0"><div style="font-weight:600;word-break:break-all">' + (i + 1) + '. ' + it.nome + '</div>' +
-      (it.msg ? '<div style="color:#555;word-break:break-word">' + it.msg + '</div>' : '') + (it.estado === 'erro' && it.blob ? '<a href="' + impUrl(it) + '" target="_blank"><img src="' + impUrl(it) + '" style="max-width:100%;max-height:170px;margin-top:6px;border-radius:6px;border:1px solid #ccc"></a>' : '') + '</div></div>'
+      (it.msg ? '<div style="color:#555;word-break:break-word">' + it.msg + '</div>' : '') + (it.estado === 'erro' && it.blob && !IMP.rodando ? impFormManual(it, i) : '') + (it.estado === 'erro' && it.blob ? '<a href="' + impUrl(it) + '" target="_blank"><img src="' + impUrl(it) + '" style="max-width:100%;max-height:170px;margin-top:6px;border-radius:6px;border:1px solid #ccc"></a>' : '') + '</div></div>'
     ).join('');
     const c = e => IMP.itens.filter(i => i.estado === e).length;
     const pend = c('aguardando') + c('erro');
@@ -1812,7 +1847,9 @@
     try {
       const img = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('Imagem inválida')); im.src = url; });
       it.msg = 'Lendo o código...'; impRender();
-      const chave = await decodificarChave(img);
+      let chave = null, base, minuta;
+      if (it.man) { base = it.man.base; minuta = it.man.minuta; } else {
+      chave = await decodificarChave(img);
       if (!chave) { it.estado = 'erro'; it.msg = 'Não consegui ler o código de barras / QR Code desta imagem.'; return; }
       if (IMP.vistas.has(chave)) { it.estado = 'dup'; it.msg = 'Mesmo CT-e de outra imagem do lote (ignorada).'; return; }
       const base = CNPJ_BASE_MAP[chave.substring(6, 14)];
@@ -1820,7 +1857,7 @@
 
       const jc = await parseResp(await fetch('/api/minuta?base=' + base + '&chave=' + chave));
       if (!jc._minuta) { it.estado = 'erro'; it.msg = IMP_NOMES[base] + ': ' + (jc.error || 'CT-e não encontrado.'); return; }
-      const minuta = String(jc._minuta);
+      minuta = String(jc._minuta); }
       await _impSleep(500);
       const jm = await parseResp(await fetch('/api/minuta?base=' + base + '&codigo=' + minuta));
       const dados = (jm.data && jm.data[0] && Array.isArray(jm.data[0].dados)) ? jm.data[0].dados : [];
