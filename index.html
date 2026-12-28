@@ -476,6 +476,13 @@
     </div>
     <input type="file" id="dacte-foto-input" accept="image/*" style="display:none" onchange="lerDacteDeFoto(this)">
     <div id="dacte-foto-status" style="display:none;margin:8px 0;padding:10px;border-radius:8px;font-size:13px;word-break:break-all"></div>
+      <div id="cte-manual" style="display:none;margin-top:10px;padding:12px;border:2px solid #e65100;border-radius:8px;background:#fff8f1">
+        <div style="font-size:13px;font-weight:bold;color:#e65100;margin-bottom:6px">Digite o número do CT-e (impresso na etiqueta, ex.: 44229)</div>
+        <div style="display:flex;gap:8px">
+          <input type="tel" inputmode="numeric" id="cte-num" placeholder="Nº do CT-e" style="flex:1;padding:12px;border:1px solid #ccc;border-radius:8px;font-size:16px">
+          <button class="btn btn-primary" id="btn-cte" style="width:auto;padding:0 16px;margin:0" onclick="buscarPorCte()">BUSCAR</button>
+        </div>
+      </div>
     <div id="dacte-box" class="card" style="display:none;padding:0;overflow:hidden"></div>
     <!-- Modal câmera ao vivo -->
     <div id="dacte-modal" style="display:none;position:fixed;inset:0;background:#000;z-index:9999;flex-direction:column;align-items:center;justify-content:flex-start;">
@@ -694,6 +701,7 @@
       if (jaEntregue && !MODO_COMPROVANTE) { throw new Error('Minuta já finalizada — Entrega Realizada já registrada. Não é possível registrar novamente.'); }
 
       const ev = dadosArr.find(d => d.razao_destinatario) || dadosArr[0] || {};
+      try { const cn = (dadosArr.find(d => d.cte_numero) || {}).cte_numero; const mm0 = parseInt(doc.documento); if (cn && mm0) localStorage.setItem('cteAnc_' + baseSel, JSON.stringify({ m: mm0, c: parseInt(String(cn).split('-')[0]) })); } catch (_) {}
 
       cnpjDest = ev.cnpj_destinatario || '';
       window._previsaoEntrega = ev.previsao_entrega || '';
@@ -1546,6 +1554,24 @@
     }
   }
 
+  // Busca a minuta pelo número curto do CT-e (quando o código de barras não foi lido)
+  async function buscarPorCte() {
+    const err = document.getElementById('err1'); err.style.display = 'none';
+    if (!baseSel) return showErr(err, 'Selecione a empresa.');
+    const n = document.getElementById('cte-num').value.replace(/\D/g, '');
+    if (!n) return showErr(err, 'Digite o número do CT-e.');
+    const btn = document.getElementById('btn-cte'); btn.innerHTML = '<span class="spinner"></span>'; btn.disabled = true;
+    try {
+      let q = '/api/minuta?base=' + baseSel + '&cte=' + n;
+      try { const a = JSON.parse(localStorage.getItem('cteAnc_' + baseSel) || 'null'); if (a && a.m && a.c) q += '&ref_min=' + a.m + '&ref_cte=' + a.c; } catch (_) {}
+      const j = await parseResp(await fetch(q));
+      if (!j._minuta) throw new Error(j.error || 'CT-e não encontrado nesta empresa.');
+      document.getElementById('minuta').value = j._minuta;
+      await buscarMinuta();
+    } catch (e) { showErr(err, e.message); }
+    finally { btn.innerHTML = 'BUSCAR'; btn.disabled = false; }
+  }
+
   // ── Ler DACTE a partir de uma foto (código de barras da chave ou QR Code) ──
   async function lerDacteDeFoto(inp) {
     const file = inp.files && inp.files[0];
@@ -1553,6 +1579,7 @@
     const show = (msg, ok) => { st.style.display = 'block'; st.style.background = ok === false ? '#fdecea' : ok ? '#e8f5e9' : '#fff8e1'; st.style.color = ok === false ? '#8a1c1c' : ok ? '#1b5e20' : '#7a5b00'; st.innerHTML = msg; };
     if (!file) return;
     show('⏳ Lendo a foto...');
+    { const cm0 = document.getElementById('cte-manual'); if (cm0) cm0.style.display = 'none'; }
     try {
       await _loadScript('https://cdn.jsdelivr.net/npm/@zxing/library@0.19.3/umd/index.min.js');
       const url = URL.createObjectURL(file);
@@ -1629,8 +1656,8 @@
       if (!chave) {
         try { setFotoComprovante(img, img.width, img.height); window._fotoViaDacte = true; } catch (_) {}
         inp.value = '';
-        show('⚠️ Não consegui ler o código, mas a <b>foto foi guardada</b> como comprovante.<br>Selecione a empresa abaixo, digite a <b>chave de 44 dígitos</b> (número impresso embaixo do código de barras) ou o <b>número da minuta</b> e toque em BUSCAR MINUTA.', false);
-        const mi = document.getElementById('minuta'); if (mi) { mi.value = ''; setTimeout(() => { try { mi.scrollIntoView({ block: 'center' }); mi.focus(); } catch (_) {} }, 300); }
+        show('⚠️ Não consegui ler o código, mas a <b>foto foi guardada</b> como comprovante.<br>Selecione a empresa e digite o <b>número do CT-e</b> abaixo.', false);
+        { const cm = document.getElementById('cte-manual'); if (cm) { cm.style.display = 'block'; setTimeout(() => { try { document.getElementById('cte-num').focus(); cm.scrollIntoView({ block: 'center' }); } catch (_) {} }, 300); } }
         return;
       }
       const base = CNPJ_BASE_MAP[chave.substring(6, 14)];
