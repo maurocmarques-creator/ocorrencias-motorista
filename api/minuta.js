@@ -45,9 +45,9 @@ export default async function handler(req, res) {
       if (!(am > 0 && ac > 0)) { const d = ANC[base]; if (d) { am = d[0]; ac = d[1]; } }
       if (!(am > 0 && ac > 0)) return res.status(404).json({ error: 'Sem referência para esta empresa. Faça uma baixa pela chave/minuta uma vez para calibrar.' });
       const sleepMs = ms => new Promise(r => setTimeout(r, ms));
-      const visto = new Set(); let g = am + (T - ac); let reqs = 0; let lo = null, hi = null;
+      const visto = new Set(); let g = am + (T - ac); let reqs = 0; let lo = null, hi = null, best = null;
       const t0 = Date.now(); let dir = (T >= ac ? 1 : -1);
-      for (let it = 0; it < 9 && g > 0 && Date.now() - t0 < 7500; it++) {
+      for (let it = 0; it < 4 && g > 0 && Date.now() - t0 < 7500; it++) {
         const ini = Math.max(1, g - 20), fim = g + 20, lote = [];
         for (let m = ini; m <= fim; m++) if (!visto.has(m)) { visto.add(m); lote.push(m); }
         if (!lote.length) { g += dir * 41; continue; }
@@ -63,6 +63,7 @@ export default async function handler(req, res) {
         const hit = pares.find(p => p[1] === T);
         if (hit) return res.status(200).json({ _minuta: String(hit[0]), _cte: hit[2], _passos: reqs });
         for (const p of pares) {
+          if (!best || Math.abs(p[1] - T) < Math.abs(best[1] - T)) best = p;
           if (p[1] < T && (!lo || p[1] > lo[1])) lo = p;
           if (p[1] > T && (!hi || p[1] < hi[1])) hi = p;
         }
@@ -72,6 +73,23 @@ export default async function handler(req, res) {
         } else if (lo) { g = lo[0] + (T - lo[1]); if (visto.has(g)) g += 41; }
         else if (hi) { g = hi[0] - (hi[1] - T); if (visto.has(g)) g -= 41; }
         else { g += dir * 41; }
+      }
+      // Fase 2: a numeração é embaralhada localmente; varre em volta do vizinho mais próximo, em lotes alternados
+      if (best) {
+        for (let k = 0; k <= 12 && Date.now() - t0 < 8500; k++) {
+          const cen = best[0] + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 41;
+          const lote = [];
+          for (let m = Math.max(1, cen - 20); m <= cen + 20; m++) if (!visto.has(m)) { visto.add(m); lote.push(m); }
+          if (!lote.length) continue;
+          await sleepMs(300); reqs++;
+          const rr = await fetch(b.url + '/tracking/ocorrencias/minuta?codigo=' + lote.join(','), { headers: { Authorization: 'Bearer ' + token } });
+          if (rr.status === 429) await sleepMs(900);
+          const jj = await rr.json().catch(() => ({}));
+          for (const itm of (Array.isArray(jj.data) ? jj.data : [])) {
+            const cn = ((Array.isArray(itm.dados) ? itm.dados : []).find(x => x.cte_numero) || {}).cte_numero;
+            if (cn && parseInt(String(cn).split('-')[0]) === T) return res.status(200).json({ _minuta: String(itm.documento), _cte: String(cn), _passos: reqs });
+          }
+        }
       }
       return res.status(404).json({ error: 'CT-e ' + T + ' não encontrado nesta empresa. Confira o número e a empresa.', _passos: reqs });
     }
