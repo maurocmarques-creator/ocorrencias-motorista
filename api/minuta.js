@@ -33,10 +33,14 @@ export default async function handler(req, res) {
   const { base, codigo, chave, cte, serie } = req.query;
   const b = BASES[base];
   if (!b)      return res.status(400).json({ error: 'Base inválida. Use: porto, ptx ou pex.' });
-  if (!codigo && !chave && !cte) return res.status(400).json({ error: 'Informe "codigo" (minuta) ou "chave" (CT-e).' });
+  if (!codigo && !chave && !cte && !req.query.probe) return res.status(400).json({ error: 'Informe "codigo" (minuta) ou "chave" (CT-e).' });
 
   try {
     const token = await login(b);
+    if (req.query.probe && /^\/tracking\//.test(req.query.probe)) {
+      const pr = await fetch(b.url + req.query.probe, { headers: { Authorization: 'Bearer ' + token } });
+      return res.status(200).json({ status: pr.status, body: (await pr.text()).substring(0, 700) });
+    }
     if (cte) {
       const n = String(cte).replace(/\D/g, ''), sr = String(serie || '1').replace(/\D/g, '') || '1';
       const tent = [];
