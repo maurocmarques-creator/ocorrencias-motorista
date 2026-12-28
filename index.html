@@ -713,6 +713,7 @@
       document.getElementById('minuta-info').innerHTML = html;
 
       go('step1','step2');
+      if (window._fotoViaDacte && fotoB64) { try { await preencherModoComprovante(); } catch (_) {} }
     } catch(e) {
       showErr(err, e.message);
     } finally {
@@ -772,6 +773,7 @@
     img.src = url;
   }
   function resetFoto() {
+    window._fotoViaDacte = false;
     document.getElementById('foto-input').value = '';
     document.getElementById('foto-preview').style.display = 'none';
     document.getElementById('foto-preview').src = '';
@@ -1625,7 +1627,11 @@
       }
       URL.revokeObjectURL(url);
       if (!chave) {
-        return show('❌ Não encontrei a chave de 44 dígitos na foto.' + (lidos.length ? ' Li apenas: ' + lidos.join(', ') : '') + '<br>Tente uma foto mais nítida e de perto do código de barras (ou do QR Code), ou digite a minuta.', false);
+        try { setFotoComprovante(img, img.width, img.height); window._fotoViaDacte = true; } catch (_) {}
+        inp.value = '';
+        show('⚠️ Não consegui ler o código, mas a <b>foto foi guardada</b> como comprovante.<br>Selecione a empresa abaixo, digite a <b>chave de 44 dígitos</b> (número impresso embaixo do código de barras) ou o <b>número da minuta</b> e toque em BUSCAR MINUTA.', false);
+        const mi = document.getElementById('minuta'); if (mi) { mi.value = ''; setTimeout(() => { try { mi.scrollIntoView({ block: 'center' }); mi.focus(); } catch (_) {} }, 300); }
+        return;
       }
       const base = CNPJ_BASE_MAP[chave.substring(6, 14)];
       if (!base) return show('❌ Chave lida (' + chave.substring(0, 20) + '…), mas o CNPJ não é de nenhuma das 3 empresas.', false);
@@ -1633,7 +1639,7 @@
         if (opt.querySelector('input[value="' + base + '"]')) selectBase(opt, base);
       });
       document.getElementById('minuta').value = chave;
-      try { setFotoComprovante(img, img.width, img.height); } catch (_) {}
+      try { setFotoComprovante(img, img.width, img.height); window._fotoViaDacte = true; } catch (_) {}
       show('✅ Chave lida — foto guardada como comprovante. Buscando minuta...', true);
       inp.value = '';
       await buscarMinuta();
