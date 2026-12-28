@@ -30,13 +30,28 @@ async function login(base) {
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
 
-  const { base, codigo, chave } = req.query;
+  const { base, codigo, chave, cte, serie } = req.query;
   const b = BASES[base];
   if (!b)      return res.status(400).json({ error: 'Base inválida. Use: porto, ptx ou pex.' });
-  if (!codigo && !chave) return res.status(400).json({ error: 'Informe "codigo" (minuta) ou "chave" (CT-e).' });
+  if (!codigo && !chave && !cte) return res.status(400).json({ error: 'Informe "codigo" (minuta) ou "chave" (CT-e).' });
 
   try {
     const token = await login(b);
+    if (cte) {
+      const n = String(cte).replace(/\D/g, ''), sr = String(serie || '1').replace(/\D/g, '') || '1';
+      const tent = [];
+      const variantes = ['numero=' + n + '&serie=' + sr, 'numero=' + n, 'cte=' + n + '&serie=' + sr, 'cte=' + n, 'nr_cte=' + n, 'numero_cte=' + n + '&serie=' + sr];
+      for (const q of variantes) {
+        const rr = await fetch(b.url + '/tracking/ocorrencias/cte?' + q, { headers: { Authorization: 'Bearer ' + token } });
+        const txt = await rr.text(); let jj = {}; try { jj = JSON.parse(txt); } catch (_) {}
+        const it = Array.isArray(jj.data) ? jj.data[0] : null;
+        const dd = it && Array.isArray(it.dados) ? it.dados : [];
+        const mi = dd.find(x => /minuta/i.test(String(x.tipo || '')) && x.numero);
+        tent.push(q + ' -> ' + rr.status + (mi ? ' OK' : ' ' + txt.substring(0, 80)));
+        if (mi) { jj._minuta = String(mi.numero); jj._via = q; return res.status(200).json(jj); }
+      }
+      return res.status(404).json({ error: 'CT-e ' + n + ' não encontrado nesta empresa.', _tentativas: tent });
+    }
     const url = chave ? `${b.url}/tracking/ocorrencias/cte?chave=${encodeURIComponent(chave)}` : `${b.url}/tracking/ocorrencias/minuta?codigo=${codigo}`;
     const r = await fetch(url, {
       headers: { Authorization: `Bearer ${token}` }
