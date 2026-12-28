@@ -46,25 +46,26 @@ export default async function handler(req, res) {
       if (!(am > 0 && ac > 0)) return res.status(404).json({ error: 'Sem referência para esta empresa. Faça uma baixa pela chave/minuta uma vez para calibrar.' });
       const sleepMs = ms => new Promise(r => setTimeout(r, ms));
       const visto = new Set(); let g = am + (T - ac); let reqs = 0;
-      for (let it = 0; it < 6 && g > 0; it++) {
-        const ini = Math.max(1, g - 20), fim = g + 20, lote = [];
+      const t0 = Date.now(); let dir = (T >= ac ? 1 : -1);
+      for (let it = 0; it < 9 && g > 0 && Date.now() - t0 < 7500; it++) {
+        const ini = Math.max(1, g - 25), fim = g + 25, lote = [];
         for (let m = ini; m <= fim; m++) if (!visto.has(m)) { visto.add(m); lote.push(m); }
-        if (!lote.length) { g += 41; continue; }
-        if (reqs++) await sleepMs(450);
+        if (!lote.length) { g += dir * 51; continue; }
+        if (reqs++) await sleepMs(300);
         const rr = await fetch(b.url + '/tracking/ocorrencias/minuta?codigo=' + lote.join(','), { headers: { Authorization: 'Bearer ' + token } });
         const jj = await rr.json().catch(() => ({}));
         const pares = [];
         for (const itm of (Array.isArray(jj.data) ? jj.data : [])) {
           const dd = Array.isArray(itm.dados) ? itm.dados : [];
           const cn = (dd.find(x => x.cte_numero) || {}).cte_numero;
-          if (cn) pares.push([parseInt(itm.documento), parseInt(String(cn).split('-')[0]), String(cn)]);
+          if (cn && Math.abs(parseInt(String(cn).split('-')[0]) - T) < 3000) pares.push([parseInt(itm.documento), parseInt(String(cn).split('-')[0]), String(cn)]);
         }
         const hit = pares.find(p => p[1] === T);
         if (hit) return res.status(200).json({ _minuta: String(hit[0]), _cte: hit[2], _passos: reqs });
         if (pares.length) {
           pares.sort((x, y) => Math.abs(x[1] - T) - Math.abs(y[1] - T));
           g = pares[0][0] + (T - pares[0][1]);
-        } else { g += (T >= ac ? 41 : -41); }
+        } else { g += dir * 51; }
       }
       return res.status(404).json({ error: 'CT-e ' + T + ' não encontrado nesta empresa. Confira o número e a empresa.', _passos: reqs });
     }
